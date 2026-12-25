@@ -3,7 +3,7 @@
 - **Port:** `alternatecurrent` (`https://github.com/MarrowMC/alternatecurrent`, **unofficial Marrow port**)
 - **Upstream:** `https://github.com/SpaceWalkerRS/alternate-current` (`Space Walker`, MIT, `mod_version = 1.9.0`, upstream mod ID `alternate-current`)
 - **Pinned upstream commit:** `556dff5cf130f35a58d43380b51b42a258fde0e9` (`main`, `2026-12-08`, `update to Minecraft 26.4`; latest release tag `v1.9` at `c665c80d9c7ecc6a09b72dedc5d050af781e112a`)
-- **Target:** Standalone Marrow `0.3.8+` (`snap-a9c13590`, `SDK_SCHEMA_HASH = 0x32DE21984CBE9946`, `RWE1` `#695`), Blood `0.0.22`, unmodified vanilla Minecraft `26.4.1`
+- **Target:** Standalone Marrow `0.3.8+` (`snap-a9c13590`, `SDK_SCHEMA_HASH = 0x32DE21984CBE9946`, `RWE1` `#695`), Blood `0.0.23`, unmodified vanilla Minecraft `26.4.1`
 - **Overall status:** `SHIPPED` (`v0.0.1`, **22/22 = 100%**, `0` remaining, `0` blocked, `0` stubs)
 
 ## Summary
