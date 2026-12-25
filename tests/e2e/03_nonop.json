@@ -3,8 +3,12 @@
   "id": "03_nonop",
   "title": "Alternate Current 26.4.1 Non-Op Command Permission Gate (cheats=false)",
   "description": "Verifies a non-op survival player (perm_level 0, cheats=false) cannot execute /alternatecurrent off or /alternatecurrent updateOrder (requires LEVEL_MODERATORS = 1).",
-  "mods": ["alternatecurrent"],
-  "mc_versions": ["26.4.1"],
+  "mods": [
+    "alternatecurrent"
+  ],
+  "mc_versions": [
+    "26.4.1"
+  ],
   "strict_input": true,
   "strict_logs": true,
   "allow_log_patterns": [
@@ -18,7 +22,10 @@
   ],
   "seed": "0x414C54435552",
   "seed_u64": 71796097897810,
-  "viewport": [1280, 720],
+  "viewport": [
+    1280,
+    720
+  ],
   "gui_scale": 2,
   "env": {
     "ALSOFT_DRIVERS": "null"
@@ -48,26 +55,137 @@
   },
   "preamble": [],
   "steps": [
-    { "type": "wait_state", "field": "client.ready", "value": true, "timeout_ms": 20000, "poll_ms": 50 },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 8 } },
-    { "method": "POST", "path": "/wait", "body": { "frames": 6 } },
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "KeyT", "action": "tap" } },
-    { "type": "wait_state", "field": "client.screen_class", "value": "net.minecraft.client.gui.screens.ChatScreen", "timeout_ms": 5000, "poll_ms": 50 },
-    { "method": "POST", "path": "/wait", "body": { "frames": 4 } },
-    { "method": "POST", "path": "/act", "body": { "type": "type_text", "text": "/alternatecurrent off" } },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 4 } },
-    { "method": "POST", "path": "/wait", "body": { "frames": 6 } },
-    { "method": "GET", "path": "/screenshot?stage=final", "expect_status": 200, "expect_content_type": "image/png", "save": "10_nonop_chat_denied_720p.png" },
-    { "type": "pixel_sanity", "file": "10_nonop_chat_denied_720p.png", "max_checker_edges": 0, "reject_blank": true },
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "Enter", "action": "tap" } },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 8 } },
-    { "method": "POST", "path": "/wait", "body": { "frames": 6 } },
-    { "method": "GET", "path": "/screenshot?stage=final", "expect_status": 200, "expect_content_type": "image/png", "save": "11_nonop_after_enter_720p.png" },
-    { "type": "pixel_sanity", "file": "11_nonop_after_enter_720p.png", "max_checker_edges": 0, "reject_blank": true }
+    {
+      "type": "wait_state",
+      "field": "client.ready",
+      "value": true,
+      "timeout_ms": 20000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "KeyT",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": "net.minecraft.client.gui.screens.ChatScreen",
+      "timeout_ms": 5000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "type_text",
+        "text": "/alternatecurrent off"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "16_nonop_chat_denied_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "16_nonop_chat_denied_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "Enter",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "17_nonop_after_enter_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "17_nonop_after_enter_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    }
   ],
   "assertions": [
-    { "type": "state_eq", "field": "mc_version", "value": "26.4.1" },
-    { "type": "state_eq", "field": "trap_count", "value": 0 },
-    { "type": "state_eq", "field": "quarantined_count", "value": 0 }
+    {
+      "type": "state_eq",
+      "field": "mc_version",
+      "value": "26.4.1"
+    },
+    {
+      "type": "state_eq",
+      "field": "trap_count",
+      "value": 0
+    },
+    {
+      "type": "state_eq",
+      "field": "quarantined_count",
+      "value": 0
+    }
   ]
 }

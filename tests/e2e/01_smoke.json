@@ -1,8 +1,8 @@
 {
   "version": 1,
   "id": "01_smoke",
-  "title": "Alternate Current 26.4.1 Working-Slice E2E (1280x720, guiScale 2, with Relaunch)",
-  "description": "Verifies standalone load, MCAT/MCMD registration, Brigadier /alternatecurrent and updateOrder tab-completion, query/on/off/updateOrder/invalid-order/execute-as-player feedback, per-world config save/quit/relaunch persistence, and zero ghost screens. Note: live RedstoneWireBlock interception is pending Marrow core EXT_HOOK_ID_REDSTONE_WIRE.",
+  "title": "Alternate Current 26.4.1 Full Live RWE1 Parity E2E (1280x720, guiScale 2, with Relaunch)",
+  "description": "Verifies live RWE1 RedstoneWireBlock parity (31x31 grid, 18-block line, mid-network break/place, shouldBreak 1-dust zero-dupe incl. strict RWE_OP_BREAK_WIRE + nested removal, 3D staircase + cutoff, 4 one-way risers, all vanilla signal sources incl. TargetBlock and Observer SHAPE_UPDATE, synchronous re-entrancy, Nether, live off/on toggle), Brigadier /alternatecurrent, and save/quit/relaunch persistence.",
   "mods": [
     "alternatecurrent"
   ],
@@ -21,6 +21,9 @@
     "Command failed (result=0): fill ",
     "Command failed (result=0): setblock ",
     "Command failed (result=0): save-all",
+    "Command failed (result=0): execute ",
+    "Command failed (result=0): kill ",
+    "Command failed (result=0): forceload ",
     "Command failed (result=0): alternatecurrent updateOrder bogus_mode"
   ],
   "seed": "0x414C54435552",
@@ -130,7 +133,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/fill -6 -61 -6 11 -61 10 minecraft:smooth_stone"
+        "text": "/fill -17 -61 -17 17 -61 17 minecraft:smooth_stone"
       }
     },
     {
@@ -138,7 +141,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/fill -4 -61 -4 4 -61 4 minecraft:redstone_lamp"
+        "text": "/setblock 0 -61 14 minecraft:redstone_lamp"
       }
     },
     {
@@ -146,7 +149,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/fill -3 -61 -3 3 -61 3 minecraft:smooth_stone"
+        "text": "/setblock 14 -61 0 minecraft:redstone_lamp"
       }
     },
     {
@@ -154,7 +157,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/fill -4 -60 -4 4 -60 4 minecraft:redstone_wire"
+        "text": "/setblock 0 -61 -14 minecraft:redstone_lamp"
       }
     },
     {
@@ -162,7 +165,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 0 -60 0 minecraft:lever[face=floor,facing=south,powered=false]"
+        "text": "/setblock -14 -61 0 minecraft:redstone_lamp"
       }
     },
     {
@@ -170,7 +173,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 7 -60 -3 minecraft:redstone_block"
+        "text": "/setblock 1 -61 13 minecraft:redstone_lamp"
       }
     },
     {
@@ -178,7 +181,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 7 -60 -2 minecraft:redstone_wire"
+        "text": "/setblock 13 -61 -1 minecraft:redstone_lamp"
       }
     },
     {
@@ -186,7 +189,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 8 -60 -2 minecraft:smooth_stone"
+        "text": "/setblock -1 -61 -13 minecraft:redstone_lamp"
       }
     },
     {
@@ -194,7 +197,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 8 -59 -2 minecraft:redstone_wire"
+        "text": "/setblock -13 -61 1 minecraft:redstone_lamp"
       }
     },
     {
@@ -202,7 +205,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 9 -59 -2 minecraft:glowstone"
+        "text": "/setblock 2 -61 12 minecraft:redstone_lamp"
       }
     },
     {
@@ -210,7 +213,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 9 -58 -2 minecraft:redstone_wire"
+        "text": "/setblock 12 -61 -2 minecraft:redstone_lamp"
       }
     },
     {
@@ -218,7 +221,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 0 -55 10 minecraft:barrier"
+        "text": "/setblock -2 -61 -12 minecraft:redstone_lamp"
       }
     },
     {
@@ -226,7 +229,431 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/tp @p 1.0 -54.0 10.5 180 34"
+        "text": "/setblock -12 -61 2 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -61 11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 11 -61 -3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -61 -11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 -61 3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -61 10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -61 -4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -61 -10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -61 4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -61 9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -61 -5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -5 -61 -9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -61 5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 6 -61 8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -61 -6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -6 -61 -8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -61 6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 7 -61 7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 7 -61 -7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -7 -61 -7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -7 -61 7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -61 6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 6 -61 -8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -61 -6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -6 -61 8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -61 5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -61 -9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -61 -5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -5 -61 9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -61 4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -61 -10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -61 -4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -61 10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 11 -61 3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -61 -11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 -61 -3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -61 11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 12 -61 2 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -61 -12 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 -61 -2 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -61 12 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 13 -61 1 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -61 -13 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -13 -61 -1 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -61 13 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 16 -61 0 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -16 -61 0 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -61 16 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -61 -16 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -63 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -15 -60 -15 15 -60 15 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -43 24 minecraft:barrier"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @p 0.5 -42.0 24.5 180 38"
       }
     }
   ],
@@ -242,14 +669,14 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 12
+        "ticks": 35
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "frames": 8
+        "frames": 16
       }
     },
     {
@@ -257,11 +684,11 @@
       "path": "/screenshot?stage=final",
       "expect_status": 200,
       "expect_content_type": "image/png",
-      "save": "01_stage_unpowered_720p.png"
+      "save": "01_grid31_unpowered_720p.png"
     },
     {
       "type": "pixel_sanity",
-      "file": "01_stage_unpowered_720p.png",
+      "file": "01_grid31_unpowered_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
     },
@@ -270,21 +697,21 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 0 -60 0 minecraft:lever[face=floor,facing=south,powered=true]"
+        "text": "/setblock 0 -62 0 minecraft:redstone_torch"
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 8
+        "ticks": 6
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "frames": 8
+        "frames": 10
       }
     },
     {
@@ -292,13 +719,58 @@
       "path": "/screenshot?stage=final",
       "expect_status": 200,
       "expect_content_type": "image/png",
-      "save": "02_stage_powered_720p.png"
+      "save": "02_grid31_powered_720p.png"
     },
     {
       "type": "pixel_sanity",
-      "file": "02_stage_powered_720p.png",
+      "file": "02_grid31_powered_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F1",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "03_grid31_cover_f1_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "03_grid31_cover_f1_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F1",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
     },
     {
       "method": "POST",
@@ -350,11 +822,11 @@
       "path": "/screenshot?stage=final",
       "expect_status": 200,
       "expect_content_type": "image/png",
-      "save": "03_brigadier_root_720p.png"
+      "save": "05_brigadier_root_720p.png"
     },
     {
       "type": "pixel_sanity",
-      "file": "03_brigadier_root_720p.png",
+      "file": "05_brigadier_root_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
     },
@@ -385,11 +857,11 @@
       "path": "/screenshot?stage=final",
       "expect_status": 200,
       "expect_content_type": "image/png",
-      "save": "04_brigadier_update_order_720p.png"
+      "save": "06_brigadier_update_order_720p.png"
     },
     {
       "type": "pixel_sanity",
-      "file": "04_brigadier_update_order_720p.png",
+      "file": "06_brigadier_update_order_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
     },
@@ -429,7 +901,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": null,
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -445,7 +917,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -485,7 +957,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -525,7 +997,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -565,7 +1037,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -605,7 +1077,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -645,7 +1117,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -684,13 +1156,2509 @@
       "path": "/screenshot?stage=final",
       "expect_status": 200,
       "expect_content_type": "image/png",
-      "save": "05_commands_feedback_720p.png"
+      "save": "07_commands_feedback_720p.png"
     },
     {
       "type": "pixel_sanity",
-      "file": "05_commands_feedback_720p.png",
+      "file": "07_commands_feedback_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent on"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent updateOrder horizontal_first_outward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 0 minecraft:redstone_wire[power=15] run say AC_PASS:g31_center_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 0 minecraft:redstone_wire[power=15] run say AC_FAIL:g31_center_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 5 -60 0 minecraft:redstone_wire[power=10] run say AC_PASS:g31_e5_10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 5 -60 0 minecraft:redstone_wire[power=10] run say AC_FAIL:g31_e5_10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 14 -60 0 minecraft:redstone_wire[power=1] run say AC_PASS:g31_e14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 14 -60 0 minecraft:redstone_wire[power=1] run say AC_FAIL:g31_e14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -14 -60 0 minecraft:redstone_wire[power=1] run say AC_PASS:g31_w14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -14 -60 0 minecraft:redstone_wire[power=1] run say AC_FAIL:g31_w14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 14 minecraft:redstone_wire[power=1] run say AC_PASS:g31_s14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 14 minecraft:redstone_wire[power=1] run say AC_FAIL:g31_s14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 -14 minecraft:redstone_wire[power=1] run say AC_PASS:g31_n14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 -14 minecraft:redstone_wire[power=1] run say AC_FAIL:g31_n14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 7 -60 7 minecraft:redstone_wire[power=1] run say AC_PASS:g31_diag77_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 7 -60 7 minecraft:redstone_wire[power=1] run say AC_FAIL:g31_diag77_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 15 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:g31_e15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 15 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_e15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -15 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:g31_w15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -15 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_w15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 15 minecraft:redstone_wire[power=0] run say AC_PASS:g31_s15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 15 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_s15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 -15 minecraft:redstone_wire[power=0] run say AC_PASS:g31_n15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 -15 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_n15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 7 minecraft:redstone_wire[power=0] run say AC_PASS:g31_diag87_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 8 -60 7 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_diag87_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 15 -60 15 minecraft:redstone_wire[power=0] run say AC_PASS:g31_corner_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 15 -60 15 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_corner_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 14 -61 0 minecraft:redstone_lamp[lit=true] run say AC_PASS:g31_lamp_e14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 14 -61 0 minecraft:redstone_lamp[lit=true] run say AC_FAIL:g31_lamp_e14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -14 -61 0 minecraft:redstone_lamp[lit=true] run say AC_PASS:g31_lamp_w14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -14 -61 0 minecraft:redstone_lamp[lit=true] run say AC_FAIL:g31_lamp_w14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -61 -14 minecraft:redstone_lamp[lit=true] run say AC_PASS:g31_lamp_n14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -61 -14 minecraft:redstone_lamp[lit=true] run say AC_FAIL:g31_lamp_n14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -61 14 minecraft:redstone_lamp[lit=true] run say AC_PASS:g31_lamp_s14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -61 14 minecraft:redstone_lamp[lit=true] run say AC_FAIL:g31_lamp_s14_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 7 -61 7 minecraft:redstone_lamp[lit=true] run say AC_PASS:g31_lamp_d77_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 7 -61 7 minecraft:redstone_lamp[lit=true] run say AC_FAIL:g31_lamp_d77_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 16 -61 0 minecraft:redstone_lamp[lit=false] run say AC_PASS:g31_lamp_e16_off"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 16 -61 0 minecraft:redstone_lamp[lit=false] run say AC_FAIL:g31_lamp_e16_off"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -16 -61 0 minecraft:redstone_lamp[lit=false] run say AC_PASS:g31_lamp_w16_off"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -16 -61 0 minecraft:redstone_lamp[lit=false] run say AC_FAIL:g31_lamp_w16_off"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:g31_off_center"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_off_center"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 5 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:g31_off_e5"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 5 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_off_e5"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 14 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:g31_off_e14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 14 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_off_e14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 7 -60 7 minecraft:redstone_wire[power=0] run say AC_PASS:g31_off_d77"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 7 -60 7 minecraft:redstone_wire[power=0] run say AC_FAIL:g31_off_d77"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 14 -61 0 minecraft:redstone_lamp[lit=false] run say AC_PASS:g31_off_lamp_e14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 14 -61 0 minecraft:redstone_lamp[lit=false] run say AC_FAIL:g31_off_lamp_e14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 0 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 23 -61 -1 43 -61 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 25 -60 0 42 -60 0 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 24 -60 0 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 25 -60 0 minecraft:redstone_wire[power=15] run say AC_PASS:line_0_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 25 -60 0 minecraft:redstone_wire[power=15] run say AC_FAIL:line_0_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 32 -60 0 minecraft:redstone_wire[power=8] run say AC_PASS:line_7_8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 32 -60 0 minecraft:redstone_wire[power=8] run say AC_FAIL:line_7_8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 39 -60 0 minecraft:redstone_wire[power=1] run say AC_PASS:line_14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 39 -60 0 minecraft:redstone_wire[power=1] run say AC_FAIL:line_14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 40 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:line_15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 40 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:line_15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 42 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:line_17_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 42 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:line_17_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 29 -60 0 minecraft:redstone_wire[power=11] run say AC_PASS:line_split_29_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 29 -60 0 minecraft:redstone_wire[power=11] run say AC_FAIL:line_split_29_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 31 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:line_split_31_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 31 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:line_split_31_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 39 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:line_split_39_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 39 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:line_split_39_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 0 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 30 -60 0 minecraft:redstone_wire[power=10] run say AC_PASS:line_bridge_30_10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 30 -60 0 minecraft:redstone_wire[power=10] run say AC_FAIL:line_bridge_30_10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 39 -60 0 minecraft:redstone_wire[power=1] run say AC_PASS:line_bridge_39_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 39 -60 0 minecraft:redstone_wire[power=1] run say AC_FAIL:line_bridge_39_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/scoreboard objectives add ac_cnt dummy"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=item]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -61 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 30 -60 0 minecraft:air run say AC_PASS:break_wire_air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 30 -60 0 minecraft:air run say AC_FAIL:break_wire_air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 31 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:break_down_31_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 31 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:break_down_31_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute store result score drops ac_cnt if entity @e[type=item,x=30,y=-60,z=0,distance=..4]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if score drops ac_cnt matches 1 if entity @e[type=item,x=30,y=-60,z=0,distance=..4,nbt={Item:{id:\"minecraft:redstone\",count:1}}] run say AC_PASS:support_break_exact_1_dust"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless score drops ac_cnt matches 1 run say AC_FAIL:support_break_entity_count"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -61 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 0 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=item]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -61 0 minecraft:air strict"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 1 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 30 -60 0 minecraft:air run say AC_PASS:rwe_break_wire_air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 30 -60 0 minecraft:air run say AC_FAIL:rwe_break_wire_air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 31 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:rwe_break_down_31_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 31 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:rwe_break_down_31_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute store result score drops2 ac_cnt if entity @e[type=item,x=30,y=-60,z=0,distance=..4]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if score drops2 ac_cnt matches 1 if entity @e[type=item,x=30,y=-60,z=0,distance=..4,nbt={Item:{id:\"minecraft:redstone\",count:1}}] run say AC_PASS:rwe_should_break_exact_1_dust"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless score drops2 ac_cnt matches 1 run say AC_FAIL:rwe_should_break_entity_count"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -14 -61 -32 14 -61 -22 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 -60 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 -60 -26 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 -59 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -59 -26 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -58 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -58 -26 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -57 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -57 -26 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -56 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -13 -60 -26 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -8 -56 -26 minecraft:redstone_wire[power=11] run say AC_PASS:stair_up_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -8 -56 -26 minecraft:redstone_wire[power=11] run say AC_FAIL:stair_up_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -57 -26 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -58 -26 minecraft:redstone_wire[power=13] run say AC_PASS:stair_cut_below_13"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -10 -58 -26 minecraft:redstone_wire[power=13] run say AC_FAIL:stair_cut_below_13"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -9 -57 -26 minecraft:redstone_wire[power=0] run say AC_PASS:stair_cut_above_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -9 -57 -26 minecraft:redstone_wire[power=0] run say AC_FAIL:stair_cut_above_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -8 -56 -26 minecraft:redstone_wire[power=0] run say AC_PASS:stair_cut_top_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -8 -56 -26 minecraft:redstone_wire[power=0] run say AC_FAIL:stair_cut_top_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -57 -26 minecraft:glass"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -8 -56 -26 minecraft:redstone_wire[power=11] run say AC_PASS:stair_glass_top_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -8 -56 -26 minecraft:redstone_wire[power=11] run say AC_FAIL:stair_glass_top_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -13 -60 -26 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -7 -56 -26 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -12 -60 -26 minecraft:redstone_wire[power=11] run say AC_PASS:stair_down_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -12 -60 -26 minecraft:redstone_wire[power=11] run say AC_FAIL:stair_down_11"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 -25 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 -26 minecraft:smooth_stone_slab[type=top]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -59 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 -24 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 -25 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 -26 minecraft:glass"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -59 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 -24 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -60 -25 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -60 -26 minecraft:glowstone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -59 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -60 -24 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -60 -25 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -60 -26 minecraft:hopper"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -59 -26 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -60 -24 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -3 -59 -26 minecraft:redstone_wire[power=14] run say AC_PASS:oneway_slab_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -3 -59 -26 minecraft:redstone_wire[power=14] run say AC_FAIL:oneway_slab_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 1 -59 -26 minecraft:redstone_wire[power=14] run say AC_PASS:oneway_glass_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 1 -59 -26 minecraft:redstone_wire[power=14] run say AC_FAIL:oneway_glass_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 5 -59 -26 minecraft:redstone_wire[power=14] run say AC_PASS:oneway_glowstone_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 5 -59 -26 minecraft:redstone_wire[power=14] run say AC_FAIL:oneway_glowstone_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 9 -59 -26 minecraft:redstone_wire[power=14] run say AC_PASS:oneway_hopper_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 9 -59 -26 minecraft:redstone_wire[power=14] run say AC_FAIL:oneway_hopper_up_14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 -24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -59 -27 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 -24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -59 -27 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -60 -24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -59 -27 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -60 -24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -59 -27 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -3 -59 -26 minecraft:redstone_wire[power=15] run say AC_PASS:oneway_slab_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -3 -59 -26 minecraft:redstone_wire[power=15] run say AC_FAIL:oneway_slab_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -3 -60 -25 minecraft:redstone_wire[power=0] run say AC_PASS:oneway_slab_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -3 -60 -25 minecraft:redstone_wire[power=0] run say AC_FAIL:oneway_slab_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 1 -59 -26 minecraft:redstone_wire[power=15] run say AC_PASS:oneway_glass_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 1 -59 -26 minecraft:redstone_wire[power=15] run say AC_FAIL:oneway_glass_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 1 -60 -25 minecraft:redstone_wire[power=0] run say AC_PASS:oneway_glass_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 1 -60 -25 minecraft:redstone_wire[power=0] run say AC_FAIL:oneway_glass_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 5 -59 -26 minecraft:redstone_wire[power=15] run say AC_PASS:oneway_glowstone_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 5 -59 -26 minecraft:redstone_wire[power=15] run say AC_FAIL:oneway_glowstone_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 5 -60 -25 minecraft:redstone_wire[power=0] run say AC_PASS:oneway_glowstone_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 5 -60 -25 minecraft:redstone_wire[power=0] run say AC_FAIL:oneway_glowstone_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 9 -59 -26 minecraft:redstone_wire[power=15] run say AC_PASS:oneway_hopper_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 9 -59 -26 minecraft:redstone_wire[power=15] run say AC_FAIL:oneway_hopper_top_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 9 -60 -25 minecraft:redstone_wire[power=0] run say AC_PASS:oneway_hopper_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 9 -60 -25 minecraft:redstone_wire[power=0] run say AC_FAIL:oneway_hopper_down_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -55 -16 minecraft:barrier"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @p -0.5 -54.0 -15.5 180 28"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F1",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "04_staircase_oneway_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "04_staircase_oneway_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F1",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -16 -61 28 24 -61 37 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -14 -60 30 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -15 -60 30 minecraft:lever[face=wall,facing=west,powered=true]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -13 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -60 30 minecraft:redstone_torch[lit=true]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -59 30 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -58 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -60 30 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -7 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -60 30 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 30 minecraft:repeater[facing=west,delay=1]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -60 30 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 31 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -60 30 minecraft:composter[level=8]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -60 30 minecraft:comparator[facing=west]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -60 30 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -60 31 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -60 30 minecraft:target[power=0]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 11 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -60 30 minecraft:target[power=6]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 15 -60 30 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 16 -60 30 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 17 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 14 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 20 -60 30 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 21 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 22 -60 30 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 23 -60 30 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -14 -60 34 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -13 -60 34 minecraft:observer[facing=west]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 -60 34 minecraft:waxed_copper_bulb[lit=false,powered=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -13 -60 30 minecraft:redstone_wire[power=15] run say AC_PASS:src_lever_strong_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -13 -60 30 minecraft:redstone_wire[power=15] run say AC_FAIL:src_lever_strong_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -9 -58 30 minecraft:redstone_wire[power=15] run say AC_PASS:src_torch_up_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -9 -58 30 minecraft:redstone_wire[power=15] run say AC_FAIL:src_torch_up_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -7 -60 30 minecraft:redstone_wire[power=0] run say AC_PASS:src_torch_side_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -7 -60 30 minecraft:redstone_wire[power=0] run say AC_FAIL:src_torch_side_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -1 -60 30 minecraft:redstone_wire[power=15] run say AC_PASS:src_rep_fwd_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -1 -60 30 minecraft:redstone_wire[power=15] run say AC_FAIL:src_rep_fwd_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -3 -60 31 minecraft:redstone_wire[power=0] run say AC_PASS:src_rep_side_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -3 -60 31 minecraft:redstone_wire[power=0] run say AC_FAIL:src_rep_side_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 5 -60 30 minecraft:redstone_wire[power=8] run say AC_PASS:src_comp_fwd_8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 5 -60 30 minecraft:redstone_wire[power=8] run say AC_FAIL:src_comp_fwd_8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 3 -60 31 minecraft:redstone_wire[power=0] run say AC_PASS:src_comp_side_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 3 -60 31 minecraft:redstone_wire[power=0] run say AC_FAIL:src_comp_side_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 11 -60 30 minecraft:redstone_wire[power=6] run say AC_PASS:src_target_own_6"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 11 -60 30 minecraft:redstone_wire[power=6] run say AC_FAIL:src_target_own_6"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 14 -60 30 minecraft:redstone_wire[power=15] run say AC_PASS:src_rsb_direct_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 14 -60 30 minecraft:redstone_wire[power=15] run say AC_FAIL:src_rsb_direct_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 17 -60 30 minecraft:redstone_wire[power=0] run say AC_PASS:src_rsb_thru_stone_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 17 -60 30 minecraft:redstone_wire[power=0] run say AC_FAIL:src_rsb_thru_stone_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 23 -60 30 minecraft:redstone_wire[power=0] run say AC_PASS:src_wire_thru_stone_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 23 -60 30 minecraft:redstone_wire[power=0] run say AC_FAIL:src_wire_thru_stone_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -60 30 minecraft:comparator[facing=west]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -60 30 minecraft:composter[level=8]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 11 -60 30 minecraft:redstone_wire[power=8] run say AC_PASS:src_target_conduct_8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 11 -60 30 minecraft:redstone_wire[power=8] run say AC_FAIL:src_target_conduct_8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -60 30 minecraft:composter[level=3]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 11 -60 30 minecraft:redstone_wire[power=6] run say AC_PASS:src_target_fallback_6"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 11 -60 30 minecraft:redstone_wire[power=6] run say AC_FAIL:src_target_fallback_6"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 -60 34 minecraft:waxed_copper_bulb[lit=false,powered=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -15 -60 34 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -12 -60 34 minecraft:waxed_copper_bulb[lit=true] run say AC_PASS:src_observer_shape_bulb_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block -12 -60 34 minecraft:waxed_copper_bulb[lit=true] run say AC_FAIL:src_observer_shape_bulb_lit"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -60 33 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 33 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -60 33 minecraft:powered_rail[shape=east_west,powered=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -60 33 minecraft:powered_rail[shape=east_west,powered=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -60 33 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -60 34 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -60 35 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -60 36 minecraft:piston[facing=east]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 36 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -60 36 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -60 33 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 3 -60 33 minecraft:powered_rail[powered=true] run say AC_PASS:reentry_rail_powered"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 3 -60 33 minecraft:powered_rail[powered=true] run say AC_FAIL:reentry_rail_powered"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 36 minecraft:redstone_block run say AC_PASS:reentry_piston_pushed_rsb"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 2 -60 36 minecraft:redstone_block run say AC_FAIL:reentry_piston_pushed_rsb"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 3 -60 36 minecraft:redstone_wire[power=15] run say AC_PASS:reentry_piston_wire_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 3 -60 36 minecraft:redstone_wire[power=15] run say AC_FAIL:reentry_piston_wire_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether run forceload add 0 0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether run fill -2 63 -2 8 66 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether run fill -2 63 -2 8 63 2 minecraft:netherrack"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether run fill 0 64 0 5 64 0 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether run setblock -1 64 0 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether if block 0 64 0 minecraft:redstone_wire[power=15] run say AC_PASS:nether_w0_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether unless block 0 64 0 minecraft:redstone_wire[power=15] run say AC_FAIL:nether_w0_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether if block 5 64 0 minecraft:redstone_wire[power=10] run say AC_PASS:nether_w5_10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether unless block 5 64 0 minecraft:redstone_wire[power=10] run say AC_FAIL:nether_w5_10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether run setblock -1 64 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether if block 5 64 0 minecraft:redstone_wire[power=0] run say AC_PASS:nether_off_w5_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether unless block 5 64 0 minecraft:redstone_wire[power=0] run say AC_FAIL:nether_off_w5_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute in minecraft:the_nether run forceload remove 0 0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @p 0.5 -42.0 24.5 180 38"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent off"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent updateOrder vertical_first_inward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 25 -60 1 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 24 -60 1 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 25 -60 1 minecraft:redstone_wire[power=15] run say AC_PASS:vanilla_while_off_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 25 -60 1 minecraft:redstone_wire[power=15] run say AC_FAIL:vanilla_while_off_15"
+      }
     },
     {
       "method": "POST",
@@ -720,14 +3688,14 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 12
+        "ticks": 25
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "frames": 8
+        "frames": 12
       }
     },
     {
@@ -742,11 +3710,11 @@
       "path": "/screenshot?stage=final",
       "expect_status": 200,
       "expect_content_type": "image/png",
-      "save": "06_reloaded_no_ghost_720p.png"
+      "save": "08_reloaded_no_ghost_720p.png"
     },
     {
       "type": "pixel_sanity",
-      "file": "06_reloaded_no_ghost_720p.png",
+      "file": "08_reloaded_no_ghost_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
     },
@@ -763,7 +3731,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -803,7 +3771,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -843,7 +3811,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -883,7 +3851,7 @@
       "type": "wait_state",
       "field": "client.screen_class",
       "value": "net.minecraft.client.gui.screens.ChatScreen",
-      "timeout_ms": 5000,
+      "timeout_ms": 6000,
       "poll_ms": 50
     },
     {
@@ -922,13 +3890,106 @@
       "path": "/screenshot?stage=final",
       "expect_status": 200,
       "expect_content_type": "image/png",
-      "save": "07_reloaded_persisted_720p.png"
+      "save": "09_reloaded_persisted_720p.png"
     },
     {
       "type": "pixel_sanity",
-      "file": "07_reloaded_persisted_720p.png",
+      "file": "09_reloaded_persisted_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:reload_rwe_off_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:reload_rwe_off_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 0 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 0 -60 0 minecraft:redstone_wire[power=15] run say AC_PASS:reload_rwe_on_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 0 -60 0 minecraft:redstone_wire[power=15] run say AC_FAIL:reload_rwe_on_15"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 14 -60 0 minecraft:redstone_wire[power=1] run say AC_PASS:reload_rwe_e14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 14 -60 0 minecraft:redstone_wire[power=1] run say AC_FAIL:reload_rwe_e14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/save-all flush"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
     }
   ],
   "assertions": [

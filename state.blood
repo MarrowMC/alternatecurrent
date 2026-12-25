@@ -22,6 +22,16 @@ pub struct LiveState {
     pub cfg: AcConfig
     /// Per-dimension `WireHandler` pool (lazily created, cleared on world load).
     pub dims: Vec<DimHandler>
+    /// Reusable live `RWE1` `CellCache` (Tier-0 `5x5x5` prefetch + Tier-1 `16x5x16` bricks).
+    pub rwe_cells: CellCache
+    /// Reusable `WireOp` output buffer for `wire_handler_pump_batch`.
+    pub rwe_ops: Vec<WireOp>
+    /// Reusable packed 24-byte `RWE1` `RedstoneWireOp` submission buffer.
+    pub rwe_ops_bytes: Vec<u8>
+    /// Maximum `WireOp`s emitted per `RWE1` batch (`1..=4096`; default `4096`).
+    pub rwe_max_ops: u64
+    /// Cumulative live `RWE1` dispatch, probe, and submission counters.
+    pub rwe_stats: RweLiveStats
     /// Reusable section profiler (active only when `cfg.debug` is `true`).
     pub profiler: AcProfiler
     /// Accumulated profiler session results.
@@ -30,7 +40,7 @@ pub struct LiveState {
     pub initialized: bool
     /// `true` once a world has been loaded in this session.
     pub world_loaded: bool
-    /// Whether the live Marrow host exposes `EXT_HOOK_ID_REDSTONE_WIRE` (`false` on `0.3.7` `snap-58fc9a0b`).
+    /// `true` while this mod actively owns the host's exclusive `RWE1` handler slot.
     pub wire_hook_wired: bool
     /// Count of `on_world_load` transitions observed.
     pub world_load_count: u64
@@ -54,11 +64,16 @@ pub struct StateAnchor {
     pub inner: std.Box<LiveState>
 }
 
-/// Creates a fresh `LiveState` with default configuration.
+/// Creates a fresh `LiveState` with default configuration and reusable `RWE1` buffers.
 pub fn live_state_new() -> LiveState {
     LiveState {
         cfg: config_default(),
         dims: Vec.new<DimHandler>(),
+        rwe_cells: cell_cache_new_live(RWE_INITIAL_BRICKS),
+        rwe_ops: Vec.with_capacity<WireOp>(256u64),
+        rwe_ops_bytes: Vec.filled<u8>(256u64 * WIRE_OP_WIRE_BYTES, 0u8),
+        rwe_max_ops: marrow.RWE_MAX_OPS_PER_BATCH,
+        rwe_stats: rwe_live_stats_zero(),
         profiler: profiler_new(false),
         profiler_results: profiler_results_new(),
         initialized: false,
@@ -74,7 +89,7 @@ pub fn live_state_new() -> LiveState {
     }
 }
 
-/// Clears all per-dimension `WireHandler`s and session profiler state on world change or shutdown.
+/// Clears all per-dimension `WireHandler`s, cached `RWE1` bricks, and session profiler state.
 pub fn reset_world_handlers(mut st: LiveState) {
     let i: u64 = 0u64
     while i < st.dims.len() {
@@ -82,6 +97,9 @@ pub fn reset_world_handlers(mut st: LiveState) {
         i += 1u64
     }
     st.dims.clear()
+    cell_cache_clear(mut st.rwe_cells)
+    st.rwe_ops.clear()
+    st.rwe_stats = rwe_live_stats_zero()
     profiler_results_clear(mut st.profiler_results)
     st.profiler = profiler_new(st.cfg.debug)
 }
