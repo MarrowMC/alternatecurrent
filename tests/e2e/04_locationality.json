@@ -1,0 +1,3130 @@
+{
+  "version": 1,
+  "id": "04_locationality",
+  "title": "Alternate Current 26.4.1 Live Non-Locationality & 4-Mode UpdateOrder E2E",
+  "description": "Compares vanilla (off, mixed EAST/WEST MC-11193) vs Alternate Current (on, 12/12 identical WEST) on 12 identical 2-piston conflict cells (8 visible + 4 distant offsets), and verifies all 4 UpdateOrder modes flip direct-vs-far and horizontal-vs-vertical piston races.",
+  "mods": [
+    "alternatecurrent"
+  ],
+  "mc_versions": [
+    "26.4.1"
+  ],
+  "strict_input": true,
+  "strict_logs": true,
+  "allow_log_patterns": [
+    "Failed to fetch user properties",
+    "Failed to fetch Realms feature flags",
+    "loader_get_json: Failed to open JSON file",
+    "MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=ErrorResponse[path=/player/attributes",
+    "MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=null]",
+    "Command failed (result=0): /",
+    "Command failed (result=0): fill ",
+    "Command failed (result=0): setblock ",
+    "Command failed (result=0): save-all",
+    "Command failed (result=0): execute ",
+    "Command failed (result=0): kill ",
+    "Command failed (result=0): forceload ",
+    "Command failed (result=0): alternatecurrent updateOrder bogus_mode"
+  ],
+  "seed": "0x414C54435552",
+  "seed_u64": 71796097897810,
+  "viewport": [
+    1280,
+    720
+  ],
+  "gui_scale": 2,
+  "env": {
+    "ALSOFT_DRIVERS": "null"
+  },
+  "options": {
+    "tutorialStep": "none",
+    "narrator": 0,
+    "soundCategory_master": 0,
+    "soundCategory_music": 0,
+    "guiScale": 2,
+    "overrideWidth": 1280,
+    "overrideHeight": 720,
+    "renderClouds": "false",
+    "graphicsMode": 1,
+    "bobView": false,
+    "fov": 70,
+    "gamma": 0.5,
+    "pauseOnLostFocus": false
+  },
+  "world": {
+    "name": "alternatecurrent_loc",
+    "preset": "superflat",
+    "mode": "creative",
+    "cheats": true,
+    "time": 6000,
+    "weather": "clear"
+  },
+  "preamble": [
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule send_command_feedback false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule command_block_output false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule show_advancement_messages false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule advance_time false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule advance_weather false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule spawn_mobs false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/time set 6000"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/weather clear"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "type": "wait_state",
+      "field": "client.ready",
+      "value": true,
+      "timeout_ms": 20000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/forceload add 96 -48 112 -32"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/forceload add -80 16 -48 48"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -11 -61 -1 -7 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -11 -60 -1 -7 -59 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -63 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -60 0 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -60 0 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -60 1 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -5 -61 -1 -1 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -5 -60 -1 -1 -59 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -63 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -60 0 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -60 0 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 1 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 1 -61 -1 5 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 1 -60 -1 5 -59 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -63 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -60 0 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -60 0 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -60 1 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 7 -61 -1 11 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 7 -60 -1 11 -59 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -63 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -60 0 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -60 0 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -60 1 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -11 -61 -7 -7 -61 -4 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -11 -60 -7 -7 -59 -4 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -63 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -60 -6 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -60 -6 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -60 -5 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -5 -61 -7 -1 -61 -4 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -5 -60 -7 -1 -59 -4 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -63 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -60 -6 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -60 -6 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -60 -5 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 1 -61 -7 5 -61 -4 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 1 -60 -7 5 -59 -4 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -63 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -60 -6 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -60 -6 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -60 -5 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 7 -61 -7 11 -61 -4 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 7 -60 -7 11 -59 -4 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -63 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -60 -5 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -60 -6 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -60 -6 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -60 -5 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -2 -61 19 2 -61 22 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -2 -60 19 2 -59 22 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -63 21 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 21 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -60 21 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 21 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -60 20 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -60 20 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -60 21 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 15 -61 22 19 -61 25 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 15 -60 22 19 -59 25 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 17 -63 24 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 17 -62 24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 16 -60 24 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 18 -60 24 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 16 -60 23 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 18 -60 23 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 17 -60 24 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 98 -61 -44 102 -61 -41 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 98 -60 -44 102 -59 -41 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 100 -63 -42 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 100 -62 -42 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 99 -60 -42 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 101 -60 -42 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 99 -60 -43 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 101 -60 -43 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 100 -60 -42 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -66 -61 28 -62 -61 31 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -66 -60 28 -62 -59 31 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -64 -63 30 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -64 -62 30 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -65 -60 30 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -63 -60 30 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -65 -60 29 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -63 -60 29 minecraft:piston[facing=west,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -64 -60 30 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -61 -1 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -61 -1 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -61 -1 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -61 -1 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -61 -1 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -61 -1 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -61 -1 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -61 -1 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -61 -7 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -61 -7 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -61 -7 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -61 -7 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -61 -7 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -61 -7 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -61 -7 minecraft:light_blue_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -61 -7 minecraft:orange_concrete"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -52 -16 minecraft:barrier"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @p 0.5 -51.0 -15.5 0 38"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 25
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F1",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent off"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 21 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 17 -62 24 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 100 -62 -42 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -64 -62 30 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r0=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -8 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r0=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 0 minecraft:piston[extended=false] if block -8 -60 0 minecraft:piston[extended=false] run say AC_LOC:vanilla_r0=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r1=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -2 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r1=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 0 minecraft:piston[extended=false] if block -2 -60 0 minecraft:piston[extended=false] run say AC_LOC:vanilla_r1=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r2=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 4 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r2=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 0 minecraft:piston[extended=false] if block 4 -60 0 minecraft:piston[extended=false] run say AC_LOC:vanilla_r2=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r3=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 10 -60 0 minecraft:piston[extended=true] run say AC_LOC:vanilla_r3=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 0 minecraft:piston[extended=false] if block 10 -60 0 minecraft:piston[extended=false] run say AC_LOC:vanilla_r3=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r4=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -8 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r4=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 -6 minecraft:piston[extended=false] if block -8 -60 -6 minecraft:piston[extended=false] run say AC_LOC:vanilla_r4=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r5=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -2 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r5=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 -6 minecraft:piston[extended=false] if block -2 -60 -6 minecraft:piston[extended=false] run say AC_LOC:vanilla_r5=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r6=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 4 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r6=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 -6 minecraft:piston[extended=false] if block 4 -60 -6 minecraft:piston[extended=false] run say AC_LOC:vanilla_r6=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r7=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 10 -60 -6 minecraft:piston[extended=true] run say AC_LOC:vanilla_r7=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 -6 minecraft:piston[extended=false] if block 10 -60 -6 minecraft:piston[extended=false] run say AC_LOC:vanilla_r7=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -1 -60 20 minecraft:piston[extended=true] run say AC_LOC:vanilla_f0=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 1 -60 20 minecraft:piston[extended=true] run say AC_LOC:vanilla_f0=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -1 -60 20 minecraft:piston[extended=false] if block 1 -60 20 minecraft:piston[extended=false] run say AC_LOC:vanilla_f0=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 16 -60 23 minecraft:piston[extended=true] run say AC_LOC:vanilla_f1=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 18 -60 23 minecraft:piston[extended=true] run say AC_LOC:vanilla_f1=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 16 -60 23 minecraft:piston[extended=false] if block 18 -60 23 minecraft:piston[extended=false] run say AC_LOC:vanilla_f1=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 99 -60 -43 minecraft:piston[extended=true] run say AC_LOC:vanilla_f2=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 101 -60 -43 minecraft:piston[extended=true] run say AC_LOC:vanilla_f2=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 99 -60 -43 minecraft:piston[extended=false] if block 101 -60 -43 minecraft:piston[extended=false] run say AC_LOC:vanilla_f2=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -65 -60 29 minecraft:piston[extended=true] run say AC_LOC:vanilla_f3=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -63 -60 29 minecraft:piston[extended=true] run say AC_LOC:vanilla_f3=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -65 -60 29 minecraft:piston[extended=false] if block -63 -60 29 minecraft:piston[extended=false] run say AC_LOC:vanilla_f3=NONE"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "10_loc_vanilla_off_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "10_loc_vanilla_off_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 1 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 -5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 21 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 17 -62 24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 100 -62 -42 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -64 -62 30 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent on"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent updateOrder horizontal_first_outward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 1 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -62 -5 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 21 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 17 -62 24 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 100 -62 -42 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -64 -62 30 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r0=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -8 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r0=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 0 minecraft:piston[extended=false] if block -8 -60 0 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r0=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r1=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -2 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r1=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 0 minecraft:piston[extended=false] if block -2 -60 0 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r1=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r2=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 4 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r2=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 0 minecraft:piston[extended=false] if block 4 -60 0 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r2=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r3=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 10 -60 0 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r3=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 0 minecraft:piston[extended=false] if block 10 -60 0 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r3=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r4=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -8 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r4=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -10 -60 -6 minecraft:piston[extended=false] if block -8 -60 -6 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r4=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r5=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -2 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r5=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -4 -60 -6 minecraft:piston[extended=false] if block -2 -60 -6 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r5=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r6=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 4 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r6=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 2 -60 -6 minecraft:piston[extended=false] if block 4 -60 -6 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r6=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r7=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 10 -60 -6 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_r7=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 8 -60 -6 minecraft:piston[extended=false] if block 10 -60 -6 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_r7=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -1 -60 20 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f0=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 1 -60 20 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f0=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -1 -60 20 minecraft:piston[extended=false] if block 1 -60 20 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_f0=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 16 -60 23 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f1=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 18 -60 23 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f1=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 16 -60 23 minecraft:piston[extended=false] if block 18 -60 23 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_f1=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 99 -60 -43 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f2=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 101 -60 -43 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f2=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 99 -60 -43 minecraft:piston[extended=false] if block 101 -60 -43 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_f2=NONE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -65 -60 29 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f3=WEST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -63 -60 29 minecraft:piston[extended=true] run say AC_LOC:ac_hfo_f3=EAST"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -65 -60 29 minecraft:piston[extended=false] if block -63 -60 29 minecraft:piston[extended=false] run say AC_LOC:ac_hfo_f3=NONE"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "11_loc_ac_on_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "11_loc_ac_on_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 35 -54 7 minecraft:barrier"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @p 35.5 -53.0 7.5 180 42"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent updateOrder horizontal_first_outward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -61 -1 33 -61 3 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -60 -1 33 -59 3 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -63 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 1 minecraft:gold_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 2 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 32 -60 2 minecraft:obsidian"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 0 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -61 -1 42 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -60 -1 42 -58 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -60 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 1 minecraft:piston[facing=down,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -59 0 minecraft:redstone_wire[north=none,south=none,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 39 -59 0 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 31 -60 0 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_outward:outin=DIRECT_A"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 30 -60 2 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_outward:outin=FAR_B"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -59 1 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_outward:hv=HORIZ_H"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -60 0 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_outward:hv=VERT_V"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "12_order_hfo_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "12_order_hfo_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent updateOrder horizontal_first_inward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -61 -1 33 -61 3 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -60 -1 33 -59 3 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -63 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 1 minecraft:gold_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 2 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 32 -60 2 minecraft:obsidian"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 0 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -61 -1 42 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -60 -1 42 -58 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -60 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 1 minecraft:piston[facing=down,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -59 0 minecraft:redstone_wire[north=none,south=none,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 39 -59 0 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 31 -60 0 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_inward:outin=DIRECT_A"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 30 -60 2 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_inward:outin=FAR_B"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -59 1 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_inward:hv=HORIZ_H"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -60 0 minecraft:piston[extended=true] run say AC_ORD:horizontal_first_inward:hv=VERT_V"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "12b_order_hfi_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "12b_order_hfi_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent updateOrder vertical_first_outward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -61 -1 33 -61 3 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -60 -1 33 -59 3 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -63 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 1 minecraft:gold_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 2 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 32 -60 2 minecraft:obsidian"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 0 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -61 -1 42 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -60 -1 42 -58 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -60 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 1 minecraft:piston[facing=down,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -59 0 minecraft:redstone_wire[north=none,south=none,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 39 -59 0 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 31 -60 0 minecraft:piston[extended=true] run say AC_ORD:vertical_first_outward:outin=DIRECT_A"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 30 -60 2 minecraft:piston[extended=true] run say AC_ORD:vertical_first_outward:outin=FAR_B"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -59 1 minecraft:piston[extended=true] run say AC_ORD:vertical_first_outward:hv=HORIZ_H"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -60 0 minecraft:piston[extended=true] run say AC_ORD:vertical_first_outward:hv=VERT_V"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "12c_order_vfo_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "12c_order_vfo_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/alternatecurrent updateOrder vertical_first_inward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -61 -1 33 -61 3 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 29 -60 -1 33 -59 3 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -63 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 1 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 31 -60 1 minecraft:gold_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 2 minecraft:piston[facing=east,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 32 -60 2 minecraft:obsidian"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -60 0 minecraft:redstone_wire[north=side,south=side,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -61 -1 42 -61 2 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 38 -60 -1 42 -58 2 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -60 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -60 0 minecraft:piston[facing=south,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 41 -59 1 minecraft:piston[facing=down,extended=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 40 -59 0 minecraft:redstone_wire[north=none,south=none,east=side,west=side]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 30 -62 0 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 39 -59 0 minecraft:redstone_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 31 -60 0 minecraft:piston[extended=true] run say AC_ORD:vertical_first_inward:outin=DIRECT_A"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 30 -60 2 minecraft:piston[extended=true] run say AC_ORD:vertical_first_inward:outin=FAR_B"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -59 1 minecraft:piston[extended=true] run say AC_ORD:vertical_first_inward:hv=HORIZ_H"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 41 -60 0 minecraft:piston[extended=true] run say AC_ORD:vertical_first_inward:hv=VERT_V"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "13_order_vfi_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "13_order_vfi_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F1",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/forceload remove all"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/save-all flush"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "type": "state_eq",
+      "field": "mc_version",
+      "value": "26.4.1"
+    },
+    {
+      "type": "state_eq",
+      "field": "trap_count",
+      "value": 0
+    },
+    {
+      "type": "state_eq",
+      "field": "quarantined_count",
+      "value": 0
+    }
+  ]
+}

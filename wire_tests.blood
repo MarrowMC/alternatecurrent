@@ -310,7 +310,7 @@ priv fn sim_world_fire_reactions(
                     cell: ev_cell,
                     orientation: rx.emit_ev_orient,
                 }
-                let _ok: bool = wire_handler_dispatch_event(mut h, mut w.cells, order, ev, true)
+                let _ok: bool = provide { OfflineCellProbe() } { wire_handler_dispatch_event(mut h, mut w.cells, order, ev, true) }
             }
         }
         ri += 1u64
@@ -324,7 +324,7 @@ priv fn sim_world_fire_reactions(
 priv fn sim_pump(mut h: WireHandler, mut w: SimWireWorld, order: UpdateOrder, batch_cap: u64, lazy_final_commit: bool) {
     let cap: u64 = if batch_cap == 0u64 { 1u64 } else { batch_cap }
     while wire_handler_is_updating(h) {
-        let res: PumpResult = wire_handler_pump_batch(mut h, mut w.cells, order, cap, mut w.op_buf)
+        let res: PumpResult = provide { OfflineCellProbe() } { wire_handler_pump_batch(mut h, mut w.cells, order, cap, mut w.op_buf) }
         if res.op_count == 0u64 {
             if !res.has_more {
                 break
@@ -385,7 +385,7 @@ priv fn sim_pump(mut h: WireHandler, mut w: SimWireWorld, order: UpdateOrder, ba
                 if w.fire_self_remove_on_break {
                     // Simulate `Level.setBlock(AIR, UPDATE_CLIENTS)` invoking `affectNeighborsAfterRemoval`.
                     wire_handler_rollback_after_op(mut h, i, true)
-                    wire_handler_on_removed(mut h, mut w.cells, order, op.pos, prev_cell, true)
+                    provide { OfflineCellProbe() } { wire_handler_on_removed(mut h, mut w.cells, order, op.pos, prev_cell, true) }
                     interrupted = true
                 }
                 if sim_world_fire_reactions(mut h, mut w, order, i, op.kind, op.pos) {
@@ -436,7 +436,7 @@ priv fn sim_update_wire(
     batch_cap: u64,
 ) -> bool {
     let c: RedstoneCell = cell_cache_peek(w.cells, pos)
-    let handled: bool = wire_handler_on_updated(mut h, mut w.cells, order, pos, c, orient, false)
+    let handled: bool = provide { OfflineCellProbe() } { wire_handler_on_updated(mut h, mut w.cells, order, pos, c, orient, false) }
     if handled {
         sim_pump(mut h, mut w, order, batch_cap, false)
     }
@@ -453,7 +453,7 @@ priv fn sim_place_wire(
 ) {
     sim_world_set(mut w, pos, sb_wire_shape(0u8, shape))
     let c: RedstoneCell = cell_cache_peek(w.cells, pos)
-    wire_handler_on_added(mut h, mut w.cells, order, pos, c, false)
+    provide { OfflineCellProbe() } { wire_handler_on_added(mut h, mut w.cells, order, pos, c, false) }
     sim_pump(mut h, mut w, order, batch_cap, false)
 }
 
@@ -466,7 +466,7 @@ priv fn sim_remove_wire(
 ) {
     let prev: RedstoneCell = cell_cache_peek(w.cells, pos)
     sim_world_set(mut w, pos, sb_air())
-    wire_handler_on_removed(mut h, mut w.cells, order, pos, prev, false)
+    provide { OfflineCellProbe() } { wire_handler_on_removed(mut h, mut w.cells, order, pos, prev, false) }
     sim_pump(mut h, mut w, order, batch_cap, false)
 }
 
@@ -1624,7 +1624,7 @@ test "wire_reentrancy_and_speculative_batch_rollback_equivalence" {
     sim_world_set(mut w, pos3(0i32, 64i32, 0i32), sb_wire(0u8))
     sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
     let c0: RedstoneCell = cell_cache_peek(w.cells, pos3(0i32, 64i32, 0i32))
-    assert wire_handler_on_updated(mut h, mut w.cells, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), c0, orientation_none(), false)
+    assert provide { OfflineCellProbe() } { wire_handler_on_updated(mut h, mut w.cells, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), c0, orientation_none(), false) }
     sim_pump(mut h, mut w, .HorizontalFirstOutward, 64u64, true)
     assert wire_handler_has_active_batch(h)
     assert sim_world_wire_power(w, pos3(0i32, 64i32, 0i32)) == 15i8
@@ -1637,7 +1637,7 @@ test "wire_reentrancy_and_speculative_batch_rollback_equivalence" {
     // Abort mid-update recovers cleanly.
     sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
     let c1: RedstoneCell = cell_cache_peek(w.cells, pos3(0i32, 64i32, 0i32))
-    assert wire_handler_on_updated(mut h, mut w.cells, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), c1, orientation_none(), false)
+    assert provide { OfflineCellProbe() } { wire_handler_on_updated(mut h, mut w.cells, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), c1, orientation_none(), false) }
     assert wire_handler_is_updating(h)
     wire_handler_abort(mut h)
     assert !wire_handler_is_updating(h) && wire_handler_active_nodes(h) == 0u64
@@ -2146,4 +2146,85 @@ test "wire_handler_pre_reserved_zero_alloc_line_and_staircase" {
     let on_n: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 1u8, .HorizontalFirstOutward, 512u64)
     let off_n: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 0u8, .HorizontalFirstInward, 512u64)
     assert on_n == 15u64 && off_n == 15u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn budget_rwe1_compat_check() -> bool {
+    // Distinct nibble per `prim.FACE_*`: D=1, U=2, N=3, S=4, W=5, E=6.
+    let fp_w: u32 = 0x0065_4321u32
+    // Distinct strong nibbles: D=10, U=11, N=12, S=13, W=14, E=15.
+    let fp_s: u32 = 0x00FE_DCBAu32
+    let mc_cell: marrow.RedstoneCell = marrow.RedstoneCell {
+        flags: marrow.RWE_CELL_CONDUCTOR | marrow.RWE_CELL_SIGNAL_SOURCE | marrow.RWE_CELL_IN_BOUNDS,
+        power: 0u8,
+        weak_packed: fp_w,
+        strong_packed: fp_s,
+    }
+    let cbuf: [u8; 8] = [0u8; 8]
+    if !marrow.encode_redstone_cell(mc_cell, mut cbuf, 0u64) { return false }
+    let ac: RedstoneCell = decode_rwe_cell_8b(cbuf, 0u64)
+    if cell_weak_signal(ac, DIR_DOWN) != 1i8 { return false }
+    if cell_weak_signal(ac, DIR_UP) != 2i8 { return false }
+    if cell_weak_signal(ac, DIR_NORTH) != 3i8 { return false }
+    if cell_weak_signal(ac, DIR_SOUTH) != 4i8 { return false }
+    if cell_weak_signal(ac, DIR_WEST) != 5i8 { return false }
+    if cell_weak_signal(ac, DIR_EAST) != 6i8 { return false }
+    if cell_strong_signal(ac, DIR_DOWN) != 10i8 { return false }
+    if cell_strong_signal(ac, DIR_UP) != 11i8 { return false }
+    if cell_strong_signal(ac, DIR_NORTH) != 12i8 { return false }
+    if cell_strong_signal(ac, DIR_SOUTH) != 13i8 { return false }
+    if cell_strong_signal(ac, DIR_WEST) != 14i8 { return false }
+    if cell_strong_signal(ac, DIR_EAST) != 15i8 { return false }
+    if remap_signals_dir_to_face(ac.weak_packed) != fp_w { return false }
+    if remap_signals_dir_to_face(ac.strong_packed) != fp_s { return false }
+
+    // Verify all 6 SHAPE_UPDATE directions convert DIR_* -> prim.FACE_* and pass SDK validation.
+    let obuf: [u8; 24] = [0u8; 24]
+    let d: u8 = 0u8
+    while d < 6u8 {
+        let op: WireOp = WireOp {
+            kind: WIRE_OP_SHAPE_UPDATE,
+            flags: 0u8,
+            power: 9u8,
+            dir: d,
+            pos: pos3(-17i32, -64i32, 33i32),
+            wire_pos: pos3(-16i32, -64i32, 33i32),
+            wire_state_id: 42u32,
+        }
+        if !encode_rwe_op_24b(op, mut obuf, 0u64) { return false }
+        if !marrow.rwe_validate_ops_bytes(obuf) { return false }
+        let .Some(dec) = marrow.decode_redstone_wire_op(obuf, 0u64) else { return false }
+        if dec.dir != dir_to_mc_face(d) { return false }
+        if dec.pos64 != marrow.rwe_pack_pos(-17i32, -64i32, 33i32) { return false }
+        d += 1u8
+    }
+    true
+}
+
+test "rwe1_sdk_bit_compatibility_and_zero_alloc_remap" {
+    assert CELL_WIRE == marrow.RWE_CELL_WIRE
+    assert CELL_AIR == marrow.RWE_CELL_AIR
+    assert CELL_CONDUCTOR == marrow.RWE_CELL_CONDUCTOR
+    assert CELL_SIGNAL_SOURCE == marrow.RWE_CELL_SIGNAL_SOURCE
+    assert CELL_CAN_SURVIVE == marrow.RWE_CELL_CAN_SURVIVE
+    assert CELL_IN_BOUNDS == marrow.RWE_CELL_IN_BOUNDS
+    assert CELL_UNLOADED == marrow.RWE_CELL_UNLOADED
+    assert REDSTONE_CELL_WIRE_BYTES == marrow.RWE_CELL_BYTES
+    assert WIRE_OP_WIRE_BYTES == marrow.RWE_OP_BYTES
+    assert WIRE_OP_SET_POWER == marrow.RWE_OP_SET_POWER
+    assert WIRE_OP_BREAK_WIRE == marrow.RWE_OP_BREAK_WIRE
+    assert WIRE_OP_SHAPE_UPDATE == marrow.RWE_OP_SHAPE_UPDATE
+    assert WIRE_OP_NEIGHBOR_CHANGED == marrow.RWE_OP_NEIGHBOR_CHANGED
+    assert WIRE_OP_FLAG_ADDED == marrow.RWE_OP_FLAG_ADDED
+    assert WIRE_OP_FLAG_STOP_ON_NOOP == marrow.RWE_OP_FLAG_STOP_ON_NOOP
+    assert WIRE_EV_ADDED == marrow.RWE_EV_ADDED
+    assert WIRE_EV_REMOVED == marrow.RWE_EV_REMOVED
+    assert WIRE_EV_UPDATED == marrow.RWE_EV_UPDATED
+    assert PREFETCH_BYTES == marrow.RWE_PREFETCH_MAX_BYTES
+    assert BRICK_CELLS <= marrow.RWE_PROBE_BOX_MAX_CELLS
+    assert floor_div16(0i32) == 0i32 && floor_div16(15i32) == 0i32 && floor_div16(16i32) == 1i32
+    assert floor_div16(-1i32) == -1i32 && floor_div16(-16i32) == -1i32 && floor_div16(-17i32) == -2i32
+    assert floor_div5(0i32) == 0i32 && floor_div5(4i32) == 0i32 && floor_div5(5i32) == 1i32
+    assert floor_div5(-1i32) == -1i32 && floor_div5(-5i32) == -1i32 && floor_div5(-6i32) == -2i32
+    assert budget_rwe1_compat_check()
 }

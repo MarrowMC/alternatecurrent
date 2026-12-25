@@ -473,7 +473,7 @@ priv fn get_next_node(mut h: WireHandler, pos: BlockPos3, cell: RedstoneCell) ->
     }
 }
 
-priv fn revalidate_node(mut h: WireHandler, mut cells: CellCache, nid: u32) -> u32 {
+priv fn revalidate_node(mut h: WireHandler, mut cells: CellCache, nid: u32) -> u32 needs { CellProbe } {
     let ni: u64 = nid.to_u64()
     if (h.n_flags[ni] & NF_INVALID) == 0u8 {
         return nid
@@ -504,7 +504,7 @@ priv fn revalidate_node(mut h: WireHandler, mut cells: CellCache, nid: u32) -> u
     nid
 }
 
-priv fn get_or_add_node(mut h: WireHandler, mut cells: CellCache, pos: BlockPos3, hint: Option<RedstoneCell>) -> u32 {
+priv fn get_or_add_node(mut h: WireHandler, mut cells: CellCache, pos: BlockPos3, hint: Option<RedstoneCell>) -> u32 needs { CellProbe } {
     let key: u64 = pack_pos3(pos)
     let existing: u32 = pos_map_get(h.nodes, key)
     if existing == POS_MAP_NONE {
@@ -526,7 +526,7 @@ priv fn get_or_add_node(mut h: WireHandler, mut cells: CellCache, pos: BlockPos3
     existing
 }
 
-priv fn get_neighbor(mut h: WireHandler, mut cells: CellCache, nid: u32, i_dir: u8) -> u32 {
+priv fn get_neighbor(mut h: WireHandler, mut cells: CellCache, nid: u32, i_dir: u8) -> u32 needs { CellProbe } {
     let ni: u64 = nid.to_u64()
     let d: u64 = i_dir.to_u64()
     let nb: u32 = h.n_neighbors[ni][d]
@@ -583,7 +583,7 @@ pub fn wire_handler_on_updated(
     state_cell: RedstoneCell,
     orientation: WireOrientation,
     is_nested: bool,
-) -> bool {
+) -> bool needs { CellProbe } {
     prepare_entry(mut h, is_nested)
     let nid: u32 = get_or_add_node(mut h, mut cells, pos, .Some(state_cell))
     if h.updating && (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 && cell_is_wire(state_cell) {
@@ -612,7 +612,7 @@ pub fn wire_handler_on_added(
     pos: BlockPos3,
     state_cell: RedstoneCell,
     is_nested: bool,
-) {
+) needs { CellProbe } {
     prepare_entry(mut h, is_nested)
     let nid: u32 = get_or_add_node(mut h, mut cells, pos, .Some(state_cell))
     if h.updating && (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 && cell_is_wire(state_cell) {
@@ -643,7 +643,7 @@ pub fn wire_handler_on_removed(
     pos: BlockPos3,
     removed_cell: RedstoneCell,
     is_nested: bool,
-) {
+) needs { CellProbe } {
     prepare_entry(mut h, is_nested)
     let existing: u32 = pos_map_remove(mut h.nodes, pack_pos3(pos))
     let nid: u32 = if existing == POS_MAP_NONE || (h.n_flags[existing.to_u64()] & NF_WIRE) == 0u8 {
@@ -658,6 +658,9 @@ pub fn wire_handler_on_removed(
     }
     let ni: u64 = nid.to_u64()
     let wi: u64 = h.n_wire_idx[ni].to_u64()
+    if removed_cell.state_id != 0u32 {
+        h.n_cell[ni].state_id = removed_cell.state_id
+    }
     h.n_flags[ni] = h.n_flags[ni] | NF_INVALID
     h.w_flags[wi] = h.w_flags[wi] | WF_REMOVED
 
@@ -679,7 +682,7 @@ pub fn wire_handler_dispatch_event(
     order: UpdateOrder,
     ev: WireEvent,
     is_nested: bool,
-) -> bool {
+) -> bool needs { CellProbe } {
     if ev.kind == WIRE_EV_ADDED {
         wire_handler_on_added(mut h, mut cells, order, ev.pos, ev.cell, is_nested)
         true
@@ -703,7 +706,7 @@ priv fn find_roots(
     order: UpdateOrder,
     wire_nid: u32,
     orientation: WireOrientation,
-) {
+) needs { CellProbe } {
     let bias: i8 = orientation_bias_dir(orientation)
     find_root(mut h, mut cells, wire_nid, bias)
 
@@ -728,7 +731,7 @@ priv fn find_roots(
     }
 }
 
-priv fn find_roots_around(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, i_dir: u8) {
+priv fn find_roots_around(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, i_dir: u8) needs { CellProbe } {
     let nb: u32 = get_neighbor(mut h, mut cells, wire_nid, i_dir)
     let fl: u8 = h.n_flags[nb.to_u64()]
     if (fl & (NF_CONDUCTOR | NF_SOURCE)) != 0u8 {
@@ -747,7 +750,7 @@ priv fn find_roots_around(mut h: WireHandler, mut cells: CellCache, wire_nid: u3
     }
 }
 
-priv fn find_root(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, i_discovery_dir: i8) {
+priv fn find_root(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, i_discovery_dir: i8) needs { CellProbe } {
     let wi: u32 = h.n_wire_idx[wire_nid.to_u64()]
     if (h.w_flags[wi.to_u64()] & WF_DISCOVERED) != 0u8 {
         return
@@ -760,7 +763,7 @@ priv fn find_root(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, i_dis
     }
 }
 
-priv fn build_connections(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, wi: u32) {
+priv fn build_connections(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, wi: u32) needs { CellProbe } {
     let cm: WireConnectionManager = wire_conns_empty()
     let below: u32 = get_neighbor(mut h, mut cells, wire_nid, DIR_DOWN)
     let above: u32 = get_neighbor(mut h, mut cells, wire_nid, DIR_UP)
@@ -794,7 +797,7 @@ priv fn build_connections(mut h: WireHandler, mut cells: CellCache, wire_nid: u3
     h.w_conns[wi.to_u64()] = cm
 }
 
-priv fn discover(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) {
+priv fn discover(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) needs { CellProbe } {
     let ni: u64 = wire_nid.to_u64()
     let wi: u32 = h.n_wire_idx[ni]
     let w: u64 = wi.to_u64()
@@ -866,7 +869,7 @@ priv fn find_wire_power(mut h: WireHandler, wi: u32, ignore_searched: bool) {
     }
 }
 
-priv fn find_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) {
+priv fn find_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) needs { CellProbe } {
     let w: u64 = h.n_wire_idx[wire_nid.to_u64()].to_u64()
     if (h.w_flags[w] & (WF_REMOVED | WF_SHOULD_BREAK)) != 0u8 || h.w_external_power[w] >= POWER_MIN {
         return
@@ -878,7 +881,7 @@ priv fn find_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: 
     }
 }
 
-priv fn get_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) -> i8 {
+priv fn get_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) -> i8 needs { CellProbe } {
     let power: i8 = POWER_MIN
     let i_dir: u8 = 0u8
     while i_dir < 6u8 {
@@ -907,7 +910,7 @@ priv fn get_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: u
     power
 }
 
-priv fn get_direct_signal_to(mut h: WireHandler, mut cells: CellCache, cond_nid: u32) -> i8 {
+priv fn get_direct_signal_to(mut h: WireHandler, mut cells: CellCache, cond_nid: u32) -> i8 needs { CellProbe } {
     let power: i8 = POWER_MIN
     let i_dir: u8 = 0u8
     while i_dir < 6u8 {
@@ -962,7 +965,7 @@ priv fn search_enqueue(mut h: WireHandler, wi: u32, is_root: bool, i_backup_flow
 // 3-phase update: searchNetwork, depowerNetwork, powerNetwork (batched pump)
 // ---------------------------------------------------------------------------
 
-priv fn try_update(mut h: WireHandler, mut cells: CellCache, _order: UpdateOrder) {
+priv fn try_update(mut h: WireHandler, mut cells: CellCache, _order: UpdateOrder) needs { CellProbe } {
     if !sq_is_empty(h.search) {
         search_network(mut h, mut cells)
         depower_network(mut h)
@@ -980,7 +983,7 @@ priv fn try_update(mut h: WireHandler, mut cells: CellCache, _order: UpdateOrder
     }
 }
 
-priv fn search_network(mut h: WireHandler, mut cells: CellCache) {
+priv fn search_network(mut h: WireHandler, mut cells: CellCache) needs { CellProbe } {
     // Live-append traversal matching upstream `SimpleQueue.SimpleIterator`.
     let curr: u32 = h.search.head
     while curr != NO_WIRE {
@@ -1126,7 +1129,7 @@ priv fn queue_neighbor(mut h: WireHandler, nid: u32, neighbor_wire_nid: u32) {
     }
 }
 
-priv fn queue_neighbors(mut h: WireHandler, mut cells: CellCache, order: UpdateOrder, wire_nid: u32) {
+priv fn queue_neighbors(mut h: WireHandler, mut cells: CellCache, order: UpdateOrder, wire_nid: u32) needs { CellProbe } {
     let wi: u64 = h.n_wire_idx[wire_nid.to_u64()].to_u64()
     let f: u8 = (h.w_flow_dir[wi] & 3i8).to_u8()
     let r: u8 = (f + 1u8) & 3u8
@@ -1165,7 +1168,7 @@ pub fn wire_handler_pump_batch(
     order: UpdateOrder,
     max_ops: u64,
     mut out_ops: Vec<WireOp>,
-) -> PumpResult {
+) -> PumpResult needs { CellProbe } {
     out_ops.clear()
     h.undo.clear()
     h.op_meta.clear()
@@ -1438,4 +1441,112 @@ pub fn wire_handler_rollback_after_op(mut h: WireHandler, op_idx: u64, set_ok: b
     h.op_meta.clear()
     h.batch_active = false
     h.stats.rollbacks += 1u64
+}
+
+/// Returns `true` when roots are queued in `search` awaiting `wire_handler_run_search`.
+pub fn wire_handler_has_pending_search(h: WireHandler) -> bool {
+    !sq_is_empty(h.search)
+}
+
+/// Runs root discovery for `ev` without yet executing `search_network` or `depower_network`,
+/// allowing callers to time each of the 3 phases separately with `AcProfiler`.
+pub fn wire_handler_begin_event(
+    mut h: WireHandler,
+    mut cells: CellCache,
+    order: UpdateOrder,
+    ev: WireEvent,
+    is_nested: bool,
+) -> bool needs { CellProbe } {
+    if ev.kind == WIRE_EV_UPDATED {
+        prepare_entry(mut h, is_nested)
+        let nid: u32 = get_or_add_node(mut h, mut cells, ev.pos, .Some(ev.cell))
+        if h.updating && (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 && cell_is_wire(ev.cell) {
+            h.n_flags[nid.to_u64()] = h.n_flags[nid.to_u64()] | NF_INVALID
+            nid = get_or_add_node(mut h, mut cells, ev.pos, .Some(ev.cell))
+        }
+        if (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 {
+            if !h.updating { reset_pools(mut h) }
+            return false
+        }
+        invalidate_all(mut h)
+        let _rev: u32 = revalidate_node(mut h, mut cells, nid)
+        find_roots(mut h, mut cells, order, nid, ev.orientation)
+        true
+    } else if ev.kind == WIRE_EV_ADDED {
+        prepare_entry(mut h, is_nested)
+        let nid: u32 = get_or_add_node(mut h, mut cells, ev.pos, .Some(ev.cell))
+        if h.updating && (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 && cell_is_wire(ev.cell) {
+            h.n_flags[nid.to_u64()] = h.n_flags[nid.to_u64()] | NF_INVALID
+            nid = get_or_add_node(mut h, mut cells, ev.pos, .Some(ev.cell))
+        }
+        if (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 {
+            if !h.updating { reset_pools(mut h) }
+            return true
+        }
+        let wi: u64 = h.n_wire_idx[nid.to_u64()].to_u64()
+        h.w_flags[wi] = h.w_flags[wi] | WF_ADDED
+        invalidate_all(mut h)
+        let _rev: u32 = revalidate_node(mut h, mut cells, nid)
+        find_root(mut h, mut cells, nid, FLOW_NONE)
+        true
+    } else if ev.kind == WIRE_EV_REMOVED {
+        prepare_entry(mut h, is_nested)
+        let existing: u32 = pos_map_remove(mut h.nodes, pack_pos3(ev.pos))
+        let nid: u32 = if existing == POS_MAP_NONE || (h.n_flags[existing.to_u64()] & NF_WIRE) == 0u8 {
+            let wc: RedstoneCell = if cell_is_wire(ev.cell) {
+                ev.cell
+            } else {
+                cell_wire(ev.cell.power, false, ev.cell.state_id)
+            }
+            alloc_wire_node(mut h, ev.pos, wc)
+        } else {
+            existing
+        }
+        let ni: u64 = nid.to_u64()
+        let wi: u64 = h.n_wire_idx[ni].to_u64()
+        if ev.cell.state_id != 0u32 {
+            h.n_cell[ni].state_id = ev.cell.state_id
+        }
+        h.n_flags[ni] = h.n_flags[ni] | NF_INVALID
+        h.w_flags[wi] = h.w_flags[wi] | WF_REMOVED
+        if h.updating && (h.w_flags[wi] & WF_SHOULD_BREAK) != 0u8 {
+            return true
+        }
+        invalidate_all(mut h)
+        let _rev: u32 = revalidate_node(mut h, mut cells, nid)
+        find_root(mut h, mut cells, nid, FLOW_NONE)
+        true
+    } else {
+        false
+    }
+}
+
+/// Executes phase 1 (`search network`) after `wire_handler_begin_event`.
+pub fn wire_handler_run_search(mut h: WireHandler, mut cells: CellCache) needs { CellProbe } {
+    if !sq_is_empty(h.search) {
+        search_network(mut h, mut cells)
+    }
+}
+
+/// Executes phase 2 (`depower network`) after `wire_handler_run_search` and arms `updating`.
+pub fn wire_handler_run_depower(mut h: WireHandler) {
+    if !sq_is_empty(h.search) {
+        depower_network(mut h)
+        if !h.updating && !pq_is_empty(h.updates) {
+            h.updating = true
+            h.resume_wire = NO_NODE
+            h.resume_phase = RESUME_NONE
+            h.resume_shape_idx = 0u8
+        }
+    }
+    if !h.updating {
+        reset_pools(mut h)
+    }
+}
+
+/// Releases the active node snapshot when `wire_handler_begin_event` found no roots and no update is running.
+pub fn wire_handler_finish_if_idle(mut h: WireHandler) {
+    if !h.updating && sq_is_empty(h.search) {
+        reset_pools(mut h)
+    }
 }

@@ -1,10 +1,14 @@
 {
   "version": 1,
   "id": "02_ultrawide",
-  "title": "Alternate Current 26.4.1 Ultrawide E2E (3440x1440, guiScale 3)",
-  "description": "Verifies Brigadier /alternatecurrent updateOrder tab-completion and command feedback rendering at 3440x1440 guiScale 3.",
-  "mods": ["alternatecurrent"],
-  "mc_versions": ["26.4.1"],
+  "title": "Alternate Current 26.4.1 Ultrawide Live RWE1 E2E (3440x1440, guiScale 3)",
+  "description": "Verifies the live RWE1 31x31 diamond grid, Brigadier /alternatecurrent updateOrder tab-completion, and command feedback at 3440x1440 guiScale 3.",
+  "mods": [
+    "alternatecurrent"
+  ],
+  "mc_versions": [
+    "26.4.1"
+  ],
   "strict_input": true,
   "strict_logs": true,
   "allow_log_patterns": [
@@ -17,11 +21,17 @@
     "Command failed (result=0): fill ",
     "Command failed (result=0): setblock ",
     "Command failed (result=0): save-all",
+    "Command failed (result=0): execute ",
+    "Command failed (result=0): kill ",
+    "Command failed (result=0): forceload ",
     "Command failed (result=0): alternatecurrent updateOrder bogus_mode"
   ],
   "seed": "0x414C54435552",
   "seed_u64": 71796097897810,
-  "viewport": [3440, 1440],
+  "viewport": [
+    3440,
+    1440
+  ],
   "gui_scale": 3,
   "env": {
     "ALSOFT_DRIVERS": "null"
@@ -50,57 +60,852 @@
     "weather": "clear"
   },
   "preamble": [
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/gamerule send_command_feedback false" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/gamerule command_block_output false" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/gamerule show_advancement_messages false" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/gamerule advance_time false" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/gamerule advance_weather false" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/gamerule spawn_mobs false" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/time set 6000" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/fill -6 -61 -6 10 -61 10 minecraft:smooth_stone" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/fill -4 -60 -4 4 -60 4 minecraft:redstone_wire" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/fill -5 -60 -4 -5 -60 4 minecraft:redstone_lamp" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/fill 5 -60 -4 5 -60 4 minecraft:redstone_lamp" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/fill -4 -60 -5 4 -60 -5 minecraft:redstone_lamp" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/setblock 0 -60 0 minecraft:lever[face=floor,facing=south,powered=true]" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/setblock 0 -55 10 minecraft:barrier" } },
-    { "method": "POST", "path": "/act", "body": { "type": "cmd", "text": "/tp @p 0.5 -54.0 10.5 180 34" } }
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule send_command_feedback false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule command_block_output false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule show_advancement_messages false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule advance_time false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule advance_weather false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule spawn_mobs false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/time set 6000"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/weather clear"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -17 -61 -17 17 -61 17 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -61 14 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 14 -61 0 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -61 -14 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -14 -61 0 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -61 13 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 13 -61 -1 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -61 -13 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -13 -61 1 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -61 12 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 12 -61 -2 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -61 -12 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 -61 2 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -61 11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 11 -61 -3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -61 -11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 -61 3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -61 10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -61 -4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -61 -10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -61 4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -61 9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -61 -5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -5 -61 -9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -61 5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 6 -61 8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -61 -6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -6 -61 -8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -61 6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 7 -61 7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 7 -61 -7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -7 -61 -7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -7 -61 7 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 -61 6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 6 -61 -8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 -61 -6 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -6 -61 8 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 9 -61 5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 5 -61 -9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -9 -61 -5 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -5 -61 9 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 -61 4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 4 -61 -10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 -61 -4 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -4 -61 10 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 11 -61 3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 3 -61 -11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 -61 -3 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -3 -61 11 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 12 -61 2 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 -61 -12 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 -61 -2 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 -61 12 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 13 -61 1 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 1 -61 -13 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -13 -61 -1 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -1 -61 13 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 16 -61 0 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -16 -61 0 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -61 16 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -61 -16 minecraft:redstone_lamp"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -63 0 minecraft:smooth_stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 0 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -15 -60 -15 15 -60 15 minecraft:redstone_wire"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -43 24 minecraft:barrier"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @p 0.5 -42.0 24.5 180 38"
+      }
+    }
   ],
   "steps": [
-    { "type": "wait_state", "field": "client.ready", "value": true, "timeout_ms": 20000, "poll_ms": 50 },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 12 } },
-    { "method": "POST", "path": "/wait", "body": { "frames": 8 } },
-
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "KeyT", "action": "tap" } },
-    { "type": "wait_state", "field": "client.screen_class", "value": "net.minecraft.client.gui.screens.ChatScreen", "timeout_ms": 6000, "poll_ms": 50 },
-    { "method": "POST", "path": "/act", "body": { "type": "type_text", "text": "/alternatecurrent updateOrder " } },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 6 } },
-    { "method": "POST", "path": "/wait", "body": { "frames": 8 } },
-    { "method": "GET", "path": "/screenshot?stage=final", "expect_status": 200, "expect_content_type": "image/png", "save": "08_brigadier_ultrawide_1440p.png" },
-    { "type": "pixel_sanity", "file": "08_brigadier_ultrawide_1440p.png", "max_checker_edges": 0, "reject_blank": true },
-
-    { "method": "POST", "path": "/act", "body": { "type": "type_text", "text": "vertical_first_outward" } },
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "Enter", "action": "tap" } },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 4 } },
-
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "KeyT", "action": "tap" } },
-    { "type": "wait_state", "field": "client.screen_class", "value": "net.minecraft.client.gui.screens.ChatScreen", "timeout_ms": 5000, "poll_ms": 50 },
-    { "method": "POST", "path": "/act", "body": { "type": "type_text", "text": "/alternatecurrent updateOrder bogus_mode" } },
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "Enter", "action": "tap" } },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 4 } },
-
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "KeyT", "action": "tap" } },
-    { "type": "wait_state", "field": "client.screen_class", "value": "net.minecraft.client.gui.screens.ChatScreen", "timeout_ms": 5000, "poll_ms": 50 },
-    { "method": "POST", "path": "/act", "body": { "type": "type_text", "text": "/alternatecurrent" } },
-    { "method": "POST", "path": "/act", "body": { "type": "key", "key": "Enter", "action": "tap" } },
-    { "method": "POST", "path": "/wait", "body": { "ticks": 6 } },
-    { "method": "POST", "path": "/wait", "body": { "frames": 8 } },
-    { "method": "GET", "path": "/screenshot?stage=final", "expect_status": 200, "expect_content_type": "image/png", "save": "09_commands_ultrawide_1440p.png" },
-    { "type": "pixel_sanity", "file": "09_commands_ultrawide_1440p.png", "max_checker_edges": 0, "reject_blank": true }
+    {
+      "type": "wait_state",
+      "field": "client.ready",
+      "value": true,
+      "timeout_ms": 20000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 -62 0 minecraft:redstone_torch"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 30
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "KeyT",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": "net.minecraft.client.gui.screens.ChatScreen",
+      "timeout_ms": 6000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "type_text",
+        "text": "/alternatecurrent updateOrder "
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "14_brigadier_ultrawide_1440p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "14_brigadier_ultrawide_1440p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "type_text",
+        "text": "vertical_first_outward"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "Enter",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "KeyT",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": "net.minecraft.client.gui.screens.ChatScreen",
+      "timeout_ms": 6000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "type_text",
+        "text": "/alternatecurrent updateOrder bogus_mode"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "Enter",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "KeyT",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": "net.minecraft.client.gui.screens.ChatScreen",
+      "timeout_ms": 6000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "type_text",
+        "text": "/alternatecurrent"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "Enter",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "15_commands_ultrawide_1440p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "15_commands_ultrawide_1440p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 14 -60 0 minecraft:redstone_wire[power=1] run say AC_PASS:uw_g31_e14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 14 -60 0 minecraft:redstone_wire[power=1] run say AC_FAIL:uw_g31_e14_1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block 15 -60 0 minecraft:redstone_wire[power=0] run say AC_PASS:uw_g31_e15_0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless block 15 -60 0 minecraft:redstone_wire[power=0] run say AC_FAIL:uw_g31_e15_0"
+      }
+    }
   ],
   "assertions": [
-    { "type": "state_eq", "field": "mc_version", "value": "26.4.1" },
-    { "type": "state_eq", "field": "trap_count", "value": 0 },
-    { "type": "state_eq", "field": "quarantined_count", "value": 0 }
+    {
+      "type": "state_eq",
+      "field": "mc_version",
+      "value": "26.4.1"
+    },
+    {
+      "type": "state_eq",
+      "field": "trap_count",
+      "value": 0
+    },
+    {
+      "type": "state_eq",
+      "field": "quarantined_count",
+      "value": 0
+    }
   ]
 }

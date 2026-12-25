@@ -38,7 +38,8 @@ test "sim_lifecycle_commands_permissions_and_persistence" {
         assert sl0[0u64].initialized && sl0[0u64].world_loaded
         assert sl0[0u64].config_save_count == 1u64
         assert !sl0[0u64].cfg.modified
-        assert !sl0[0u64].wire_hook_wired
+        assert sl0[0u64].wire_hook_wired
+        assert marrow.sim_rwe_mode_flags(sim) == RWE_ACTIVE_FLAGS
         // Multi-dimension handlers are distinct, while sharing the single Primary config.
         let ow: u64 = ensure_dim_handler(mut sl0[0u64], 0i32)
         let ne: u64 = ensure_dim_handler(mut sl0[0u64], -1i32)
@@ -81,6 +82,8 @@ test "sim_lifecycle_commands_permissions_and_persistence" {
         let .Ready { lease: l2 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
         let sl2: [LiveState] = std.Box.view_of_mut<LiveState>(mut l2.value.inner)
         assert !sl2[0u64].cfg.enabled
+        assert !sl2[0u64].wire_hook_wired
+        assert marrow.sim_rwe_mode_flags(sim) == 0u32
         assert sl2[0u64].cfg.update_order == .VerticalFirstInward
         assert !sl2[0u64].cfg.modified
         assert config_for_dim(sl2[0u64], -1i32) == sl2[0u64].cfg
@@ -157,6 +160,435 @@ test "sim_bcfg_defaults_and_corrupt_save_blob_recovery" {
         assert sl3[0u64].cfg.update_order == .VerticalFirstOutward
         marrow.state_release<StateAnchor>(move l3)
 
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+priv fn rwe_stone() -> marrow.RedstoneCell {
+    marrow.RedstoneCell {
+        flags: marrow.RWE_CELL_CONDUCTOR | marrow.RWE_CELL_IN_BOUNDS,
+        power: 0u8,
+        weak_packed: 0u32,
+        strong_packed: 0u32,
+    }
+}
+
+priv fn rwe_air() -> marrow.RedstoneCell {
+    marrow.RedstoneCell {
+        flags: marrow.RWE_CELL_AIR | marrow.RWE_CELL_IN_BOUNDS,
+        power: 0u8,
+        weak_packed: 0u32,
+        strong_packed: 0u32,
+    }
+}
+
+priv fn rwe_wire(power: u8, survive: bool) -> marrow.RedstoneCell {
+    marrow.RedstoneCell {
+        flags: marrow.RWE_CELL_WIRE | marrow.RWE_CELL_IN_BOUNDS | (if survive { marrow.RWE_CELL_CAN_SURVIVE } else { 0u8 }),
+        power: power & 0x0Fu8,
+        weak_packed: 0u32,
+        strong_packed: 0u32,
+    }
+}
+
+priv fn rwe_source_toward(out_face: u8, power: u8, strong: bool) -> marrow.RedstoneCell {
+    // Queried from `pos + out_face` with `dir = opposite(out_face)`.
+    let d: u8 = dir_from_mc_face(out_face)
+    let qface: u8 = dir_to_mc_face(dir_opposite(d))
+    let shift: u32 = qface.to_u32() * 4u32
+    let p: u32 = (power & 0x0Fu8).to_u32() << shift
+    marrow.RedstoneCell {
+        flags: marrow.RWE_CELL_SIGNAL_SOURCE | marrow.RWE_CELL_IN_BOUNDS,
+        power: 0u8,
+        weak_packed: p,
+        strong_packed: if strong { p } else { 0u32 },
+    }
+}
+
+priv fn sim_rwe_get(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, dim: i32, x: i32, y: i32, z: i32) -> marrow.RedstoneCell {
+    std.sync.Shared.with_mutex<marrow.SimState, marrow.RedstoneCell>(sim, |mut st: marrow.SimState| -> marrow.RedstoneCell {
+        marrow.sim_rwe_lookup_cell(st.redstone_wire, dim, x, y, z)
+    })
+}
+
+/// Drives `on_redstone_wire()` through `SimHost` mirroring `Mc264RedstoneWire.runPumpLoop`.
+priv fn sim_rwe_drive(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    ev: marrow.RedstoneWireEvent,
+    force_noop: Option<BlockPos3>,
+    nest_on_nb: Option<BlockPos3>,
+    nest_src_pos: BlockPos3,
+    nest_wire_pos: BlockPos3,
+) -> (bool, Vec<marrow.RedstoneWireOp>) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let applied: Vec<marrow.RedstoneWireOp> = Vec.new<marrow.RedstoneWireOp>()
+    let nest_fired: bool = false
+    marrow.sim_rwe_set_event(sim, .Some(ev), true)
+    on_redstone_wire()
+    let (sub0, fl0, raw0): (bool, u32, Vec<u8>) = marrow.sim_rwe_last_submit(sim)
+    if !sub0 || (fl0 & marrow.RWE_SUBMIT_HANDLED) == 0u32 {
+        return (false, move applied)
+    }
+    let cur_fl: u32 = fl0
+    let cur_raw: Vec<u8> = move raw0
+    let round: u64 = 0u64
+    while round < 256u64 {
+        let count: u64 = cur_raw.len() / marrow.RWE_OP_BYTES
+        let has_more: bool = (cur_fl & marrow.RWE_SUBMIT_HAS_MORE) != 0u32
+        if count == 0u64 {
+            assert !has_more
+            break
+        }
+        let interrupted: bool = false
+        let set_noop: bool = false
+        let stop_idx: u32 = count.to_u32()
+        let stop_reason: u32 = marrow.RWE_STOP_NONE
+        let i: u64 = 0u64
+        while i < count {
+            let .Some(op) = marrow.decode_redstone_wire_op(cur_raw.view_of(), i * marrow.RWE_OP_BYTES) else {
+                assert false
+                break
+            }
+            let (px, py, pz): (i32, i32, i32) = marrow.rwe_unpack_pos(op.pos64)
+            let p3: BlockPos3 = pos3(px, py, pz)
+            if op.kind == marrow.RWE_OP_SET_POWER {
+                let cur: marrow.RedstoneCell = sim_rwe_get(sim, ev.dim, px, py, pz)
+                let forced: bool = match force_noop { .Some(fp) => fp == p3, .None => false }
+                let ok: bool = !forced && (cur.flags & marrow.RWE_CELL_WIRE) != 0u8 && cur.power != op.power
+                if !ok && (op.flags & marrow.RWE_OP_FLAG_STOP_ON_NOOP) != 0u8 {
+                    set_noop = true
+                    stop_idx = i.to_u32()
+                    stop_reason = marrow.RWE_STOP_SET_NOOP
+                    break
+                }
+                if ok {
+                    let surv: bool = (cur.flags & marrow.RWE_CELL_CAN_SURVIVE) != 0u8
+                    marrow.sim_rwe_set_cell(sim, ev.dim, px, py, pz, rwe_wire(op.power, surv))
+                    applied.push(op)
+                }
+            } else if op.kind == marrow.RWE_OP_BREAK_WIRE {
+                let cur: marrow.RedstoneCell = sim_rwe_get(sim, ev.dim, px, py, pz)
+                if (cur.flags & marrow.RWE_CELL_WIRE) == 0u8 {
+                    set_noop = true
+                    stop_idx = i.to_u32()
+                    stop_reason = marrow.RWE_STOP_SET_NOOP
+                    break
+                }
+                marrow.sim_rwe_set_cell(sim, ev.dim, px, py, pz, rwe_air())
+                applied.push(op)
+                // Fire synchronous nested self-removal (mirrors `setBlock(AIR)` -> `affectNeighborsAfterRemoval`).
+                let nev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+                    kind: marrow.RWE_EV_REMOVED,
+                    flags: marrow.RWE_EV_FLAG_NESTED,
+                    wire_power: cur.power,
+                    wire_can_survive: false,
+                    dim: ev.dim, x: px, y: py, z: pz,
+                    wire_state_id: 777u32,
+                    applied_op_idx: i.to_u32(),
+                    min_y: ev.min_y, max_y: ev.max_y,
+                    ..marrow.redstone_wire_event_empty()
+                }
+                marrow.sim_rwe_set_event(sim, .Some(nev), true)
+                on_redstone_wire()
+                let (ns, nf, nr): (bool, u32, Vec<u8>) = marrow.sim_rwe_last_submit(sim)
+                assert ns && nr.is_empty() && (nf & marrow.RWE_SUBMIT_HAS_MORE) == 0u32
+                if (nf & marrow.RWE_SUBMIT_HANDLED) != 0u32 {
+                    interrupted = true
+                    stop_idx = i.to_u32()
+                    stop_reason = marrow.RWE_STOP_NESTED
+                    break
+                }
+            } else {
+                applied.push(op)
+                if op.kind == marrow.RWE_OP_NEIGHBOR_CHANGED && !nest_fired {
+                    let hit: bool = match nest_on_nb { .Some(np) => np == p3, .None => false }
+                    if hit {
+                        nest_fired = true
+                        marrow.sim_rwe_set_cell(sim, ev.dim, nest_src_pos.x, nest_src_pos.y, nest_src_pos.z, rwe_source_toward(prim.FACE_EAST, 15u8, true))
+                        let wc: marrow.RedstoneCell = sim_rwe_get(sim, ev.dim, nest_wire_pos.x, nest_wire_pos.y, nest_wire_pos.z)
+                        let nev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+                            kind: marrow.RWE_EV_UPDATED,
+                            flags: marrow.RWE_EV_FLAG_NESTED | marrow.RWE_EV_FLAG_HAS_ORIENT,
+                            wire_power: wc.power,
+                            wire_can_survive: (wc.flags & marrow.RWE_CELL_CAN_SURVIVE) != 0u8,
+                            orient_front: prim.FACE_EAST,
+                            orient_up: prim.FACE_UP,
+                            dim: ev.dim, x: nest_wire_pos.x, y: nest_wire_pos.y, z: nest_wire_pos.z,
+                            wire_state_id: 999u32,
+                            applied_op_idx: i.to_u32(),
+                            min_y: ev.min_y, max_y: ev.max_y,
+                            ..marrow.redstone_wire_event_empty()
+                        }
+                        marrow.sim_rwe_set_event(sim, .Some(nev), true)
+                        on_redstone_wire()
+                        let (ns, nf, nr): (bool, u32, Vec<u8>) = marrow.sim_rwe_last_submit(sim)
+                        assert ns && nr.is_empty() && nf == marrow.RWE_SUBMIT_HANDLED
+                        interrupted = true
+                        stop_idx = i.to_u32()
+                        stop_reason = marrow.RWE_STOP_NESTED
+                        break
+                    }
+                }
+            }
+            i += 1u64
+        }
+        if !set_noop && !interrupted {
+            if !has_more {
+                break // Lazy final commit!
+            }
+            stop_idx = count.to_u32()
+            stop_reason = marrow.RWE_STOP_HAS_MORE
+        }
+        let rev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+            kind: marrow.RWE_EV_RESUME,
+            flags: if set_noop { marrow.RWE_EV_FLAG_SET_NOOP } else { 0u8 },
+            dim: ev.dim,
+            applied_op_idx: stop_idx,
+            stop_reason,
+            min_y: ev.min_y,
+            max_y: ev.max_y,
+            ..marrow.redstone_wire_event_empty()
+        }
+        marrow.sim_rwe_set_event(sim, .Some(rev), false)
+        on_redstone_wire()
+        let (rs, rf, rr): (bool, u32, Vec<u8>) = marrow.sim_rwe_last_submit(sim)
+        assert rs && (rf & marrow.RWE_SUBMIT_HANDLED) != 0u32
+        cur_fl = rf
+        cur_raw = move rr
+        round += 1u64
+    }
+    (true, move applied)
+}
+
+test "sim_rwe1_handler_toggle_zero_probe_and_wire_state_id" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5f64, y: 64.0f64, z: 0.5f64 })
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        assert marrow.sim_rwe_mode_flags(sim) == RWE_ACTIVE_FLAGS
+
+        // Single wire at (0, 64, 0) powered from west (-1, 64, 0) by a comparator (power 11, EAST).
+        marrow.sim_rwe_set_cell(sim, 0i32, 0i32, 63i32, 0i32, rwe_stone())
+        marrow.sim_rwe_set_cell(sim, 0i32, 0i32, 64i32, 0i32, rwe_wire(0u8, true))
+        marrow.sim_rwe_set_cell(sim, 0i32, -1i32, 64i32, 0i32, rwe_source_toward(prim.FACE_EAST, 11u8, true))
+        let ev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+            kind: marrow.RWE_EV_ADDED,
+            wire_power: 0u8,
+            wire_can_survive: true,
+            dim: 0i32, x: 0i32, y: 64i32, z: 0i32,
+            wire_state_id: 5555u32, // stale pre-update state ID: must NOT leak into SHAPE_UPDATE!
+            ..marrow.redstone_wire_event_empty()
+        }
+        let (ok, ops): (bool, Vec<marrow.RedstoneWireOp>) = sim_rwe_drive(sim, ev, .None, .None, pos3(0i32, 0i32, 0i32), pos3(0i32, 0i32, 0i32))
+        assert ok
+        assert sim_rwe_get(sim, 0i32, 0i32, 64i32, 0i32).power == 11u8
+        assert ops[0u64].kind == marrow.RWE_OP_SET_POWER
+        assert (ops[0u64].flags & marrow.RWE_OP_FLAG_ADDED) != 0u8
+        // SHAPE_UPDATE after ADDED must pass wire_state_id == 0 (uses pump.lastWireState) and prim.FACE_* dir!
+        let saw_down_shape: bool = false
+        let i: u64 = 0u64
+        while i < ops.len() {
+            if ops[i].kind == marrow.RWE_OP_SHAPE_UPDATE {
+                assert ops[i].wire_state_id == 0u32
+                if ops[i].pos64 == marrow.rwe_pack_pos(0i32, 63i32, 0i32) {
+                    assert ops[i].dir == prim.FACE_UP
+                    saw_down_shape = true
+                }
+            }
+            i += 1u64
+        }
+        assert saw_down_shape
+
+        // Verify 0 probe_box upcalls (satisfied entirely by inline 5x5x5 prefetch!).
+        let .Ready { lease: l0 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl0: [LiveState] = std.Box.view_of_mut<LiveState>(mut l0.value.inner)
+        assert sl0[0u64].rwe_stats.probe_boxes == 0u64
+        assert sl0[0u64].rwe_stats.zero_probe_events == 1u64
+        marrow.state_release<StateAnchor>(move l0)
+
+        // REMOVED preserves exact `ev.wire_state_id` on SHAPE_UPDATE!
+        marrow.sim_rwe_set_cell(sim, 0i32, 0i32, 64i32, 0i32, rwe_air())
+        let rev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+            kind: marrow.RWE_EV_REMOVED,
+            wire_power: 11u8,
+            wire_can_survive: false,
+            dim: 0i32, x: 0i32, y: 64i32, z: 0i32,
+            wire_state_id: 8888u32,
+            ..marrow.redstone_wire_event_empty()
+        }
+        let (rok, rops): (bool, Vec<marrow.RedstoneWireOp>) = sim_rwe_drive(sim, rev, .None, .None, pos3(0i32, 0i32, 0i32), pos3(0i32, 0i32, 0i32))
+        assert rok
+        let saw_rm_shape: bool = false
+        let j: u64 = 0u64
+        while j < rops.len() {
+            if rops[j].kind == marrow.RWE_OP_SHAPE_UPDATE {
+                assert rops[j].wire_state_id == 8888u32
+                saw_rm_shape = true
+            }
+            j += 1u64
+        }
+        assert saw_rm_shape
+
+        // `/alternatecurrent off` releases handler (0); reload keeps 0; `on` re-claims.
+        assert run_sim_cmd(sim, 1u32, 1u32, "alternatecurrent off")
+        assert marrow.sim_rwe_mode_flags(sim) == 0u32
+        on_world_save()
+        on_world_load()
+        assert marrow.sim_rwe_mode_flags(sim) == 0u32
+        assert run_sim_cmd(sim, 1u32, 1u32, "alternatecurrent on")
+        assert marrow.sim_rwe_mode_flags(sim) == RWE_ACTIVE_FLAGS
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "sim_rwe1_line_probe_box_batch_reentrancy_has_more_noop_abort_multidim" {
+    let sim = marrow.sim_new()
+    provide { marrow.SimHost(sim) } {
+        marrow.Save.cfg_set(CFG_KEY_DEBUG, "true")
+        on_init()
+        on_world_load()
+
+        // 18-block line spanning negative -> positive chunk boundary: x = -4..13, y = 64, z = -1.
+        let x: i32 = -4i32
+        while x < 14i32 {
+            marrow.sim_rwe_set_cell(sim, 0i32, x, 63i32, -1i32, rwe_stone())
+            marrow.sim_rwe_set_cell(sim, 0i32, x, 64i32, -1i32, rwe_wire(0u8, true))
+            x += 1i32
+        }
+        // Source at (-5, 64, -1) emitting EAST (15).
+        marrow.sim_rwe_set_cell(sim, 0i32, -5i32, 64i32, -1i32, rwe_source_toward(prim.FACE_EAST, 15u8, true))
+        // Secondary line B at z = 6 (x = 0..3) triggered synchronously by a nested event!
+        let bx: i32 = 0i32
+        while bx < 4i32 {
+            marrow.sim_rwe_set_cell(sim, 0i32, bx, 63i32, 6i32, rwe_stone())
+            marrow.sim_rwe_set_cell(sim, 0i32, bx, 64i32, 6i32, rwe_wire(0u8, true))
+            bx += 1i32
+        }
+
+        // Force tiny batch size = 5 to exercise RWE_SUBMIT_HAS_MORE + RWE_EV_RESUME,
+        // plus nested event on (-2, 63, -1) and forced SET_NOOP on (10, 64, -1).
+        let .Ready { lease: l0 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl0: [LiveState] = std.Box.view_of_mut<LiveState>(mut l0.value.inner)
+        sl0[0u64].rwe_max_ops = 5u64
+        marrow.state_release<StateAnchor>(move l0)
+
+        let ev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+            kind: marrow.RWE_EV_UPDATED,
+            wire_power: 0u8,
+            wire_can_survive: true,
+            dim: 0i32, x: -4i32, y: 64i32, z: -1i32,
+            ..marrow.redstone_wire_event_empty()
+        }
+        let (ok, _ops): (bool, Vec<marrow.RedstoneWireOp>) = sim_rwe_drive(
+            sim, ev,
+            .Some(pos3(10i32, 64i32, -1i32)),
+            .Some(pos3(-2i32, 63i32, -1i32)),
+            pos3(-1i32, 64i32, 6i32),
+            pos3(0i32, 64i32, 6i32),
+        )
+        assert ok
+        assert sim_rwe_get(sim, 0i32, -4i32, 64i32, -1i32).power == 15u8
+        assert sim_rwe_get(sim, 0i32, 0i32, 64i32, -1i32).power == 11u8
+        assert sim_rwe_get(sim, 0i32, 9i32, 64i32, -1i32).power == 2u8
+        assert sim_rwe_get(sim, 0i32, 10i32, 64i32, -1i32).power == 0u8 // forced SET_NOOP
+        assert sim_rwe_get(sim, 0i32, 11i32, 64i32, -1i32).power == 0u8
+        // Secondary line B was powered via synchronous nested event!
+        assert sim_rwe_get(sim, 0i32, 0i32, 64i32, 6i32).power == 15u8
+        assert sim_rwe_get(sim, 0i32, 3i32, 64i32, 6i32).power == 12u8
+
+        // BREAK_WIRE + synchronous nested self-remove on (1, 64, 6).
+        marrow.sim_rwe_set_cell(sim, 0i32, 1i32, 63i32, 6i32, rwe_air())
+        marrow.sim_rwe_set_cell(sim, 0i32, 1i32, 64i32, 6i32, rwe_wire(14u8, false))
+        let bev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+            kind: marrow.RWE_EV_UPDATED,
+            wire_power: 14u8,
+            wire_can_survive: false,
+            dim: 0i32, x: 1i32, y: 64i32, z: 6i32,
+            ..marrow.redstone_wire_event_empty()
+        }
+        let (bok, _bops): (bool, Vec<marrow.RedstoneWireOp>) = sim_rwe_drive(sim, bev, .None, .None, pos3(0i32, 0i32, 0i32), pos3(0i32, 0i32, 0i32))
+        assert bok
+        assert (sim_rwe_get(sim, 0i32, 1i32, 64i32, 6i32).flags & marrow.RWE_CELL_AIR) != 0u8
+        assert sim_rwe_get(sim, 0i32, 2i32, 64i32, 6i32).power == 0u8
+        assert sim_rwe_get(sim, 0i32, 3i32, 64i32, 6i32).power == 0u8
+
+        // Nether (dim = -1, min_y = 0, max_y = 255) runs independently on its own WireHandler.
+        marrow.sim_rwe_set_cell(sim, -1i32, 5i32, 31i32, 5i32, rwe_stone())
+        marrow.sim_rwe_set_cell(sim, -1i32, 5i32, 32i32, 5i32, rwe_wire(0u8, true))
+        marrow.sim_rwe_set_cell(sim, -1i32, 5i32, 32i32, 4i32, rwe_source_toward(prim.FACE_SOUTH, 9u8, false))
+        let nev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+            kind: marrow.RWE_EV_UPDATED,
+            wire_power: 0u8, wire_can_survive: true,
+            dim: -1i32, x: 5i32, y: 32i32, z: 5i32,
+            min_y: 0i32, max_y: 255i32,
+            ..marrow.redstone_wire_event_empty()
+        }
+        let (nok, _nops): (bool, Vec<marrow.RedstoneWireOp>) = sim_rwe_drive(sim, nev, .None, .None, pos3(0i32, 0i32, 0i32), pos3(0i32, 0i32, 0i32))
+        assert nok
+        assert sim_rwe_get(sim, -1i32, 5i32, 32i32, 5i32).power == 9u8
+
+        // RWE_EV_ABORT clears updating cleanly.
+        let aev: marrow.RedstoneWireEvent = marrow.RedstoneWireEvent {
+            kind: marrow.RWE_EV_ABORT,
+            dim: 0i32,
+            stop_reason: marrow.RWE_STOP_THROWABLE,
+            ..marrow.redstone_wire_event_empty()
+        }
+        marrow.sim_rwe_set_event(sim, .Some(aev), false)
+        on_redstone_wire()
+        let (asub, afl, araw): (bool, u32, Vec<u8>) = marrow.sim_rwe_last_submit(sim)
+        assert asub && afl == marrow.RWE_SUBMIT_HANDLED && araw.is_empty()
+
+        // Verify stats, profiler sessions, and `cell_cache_probe_batch` + brick ring eviction (> 64 bricks).
+        let .Ready { lease: l1 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl1: [LiveState] = std.Box.view_of_mut<LiveState>(mut l1.value.inner)
+        assert sl1[0u64].rwe_stats.nested_events >= 2u64
+        assert sl1[0u64].rwe_stats.resumes >= 3u64
+        assert sl1[0u64].rwe_stats.set_noops == 1u64
+        assert sl1[0u64].rwe_stats.aborts == 1u64
+        assert sl1[0u64].rwe_stats.probe_boxes >= 1u64
+        assert sl1[0u64].rwe_stats.submit_failures == 0u64
+        assert sl1[0u64].profiler_results.session_count >= 1u64
+        assert sl1[0u64].dims.len() == 2u64
+        assert !wire_handler_is_updating(sl1[0u64].dims[0u64].handler)
+
+        // Sparse `probe_batch` check.
+        cell_cache_begin_live(mut sl1[0u64].rwe_cells, -1i32, 0i32, 255i32, 32i32, false)
+        let keys: [u64; 2] = [pack_pos(5i32, 32i32, 5i32), pack_pos(5i32, 32i32, 4i32)]
+        let scratch: [u8; 16] = [0u8; 16]
+        let loaded: u64 = provide { LiveRweCellProbe() } {
+            cell_cache_probe_batch(mut sl1[0u64].rwe_cells, keys, mut scratch)
+        }
+        assert loaded == 2u64
+        let c_got: RedstoneCell = provide { LiveRweCellProbe() } {
+            cell_cache_get(mut sl1[0u64].rwe_cells, pos3(5i32, 32i32, 5i32))
+        }
+        assert cell_is_wire(c_got) && c_got.power == 9u8
+
+        // Brick ring eviction across 70 distinct chunks (> MAX_CACHED_BRICKS = 64).
+        cell_cache_begin_live(mut sl1[0u64].rwe_cells, 0i32, -64i32, 319i32, 64i32, false)
+        marrow.sim_rwe_set_cell(sim, 0i32, 16i32 * 69i32 + 3i32, 64i32, 0i32, rwe_wire(7u8, true))
+        let bi: i32 = 0i32
+        while bi < 70i32 {
+            let bc: RedstoneCell = provide { LiveRweCellProbe() } {
+                cell_cache_get(mut sl1[0u64].rwe_cells, pos3(bi * 16i32 + 3i32, 64i32, 0i32))
+            }
+            if bi == 69i32 {
+                assert cell_is_wire(bc) && bc.power == 7u8
+            }
+            bi += 1i32
+        }
+        // Re-reading evicted brick 0 cleanly re-probes without error.
+        let b0: RedstoneCell = provide { LiveRweCellProbe() } {
+            cell_cache_get(mut sl1[0u64].rwe_cells, pos3(3i32, 64i32, -1i32))
+        }
+        assert cell_is_wire(b0) && b0.power == 8u8
+        assert sl1[0u64].rwe_cells.probe_fail_count == 0u64
+        marrow.state_release<StateAnchor>(move l1)
+
+        on_world_save()
         on_shutdown()
     }
     marrow.sim_close(move sim)

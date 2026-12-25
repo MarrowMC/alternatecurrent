@@ -1,13 +1,8 @@
 namespace alternatecurrent
 
-// Marrow SDK lifecycle, config persistence, and `/alternatecurrent` command hooks
+// Marrow SDK lifecycle, config persistence, `/alternatecurrent` command, and
+// live `RWE1` `.RedstoneWire` (`EXT_HOOK_ID_REDSTONE_WIRE = 10`) hooks
 // (`side: .Server`, least-privilege caps: `.WorldRead`, `.WorldWrite`, `.Save`).
-//
-// Note on live redstone wire interception: Marrow `0.3.7` (`snap-58fc9a0b`) does
-// not yet expose a vanilla `RedstoneWireBlock` / `ExperimentalRedstoneUtils`
-// hook or batched wire-update primitive (`EXT_HOOK_ID_REDSTONE_WIRE`). Rather
-// than faking or polling redstone updates, `wire_hook_wired` remains `false`
-// until that core primitive lands; see `PARITY.md`.
 
 priv fn load_config_blob() -> (bool, Option<Vec<u8>>) needs { marrow.Save } {
     let empty: [u8; 0] = []
@@ -43,7 +38,6 @@ priv fn save_config_if_modified(mut st: LiveState, silent: bool) needs { marrow.
         st.cfg.modified = false
     } else {
         marrow.Core.log(.Warn, "[alternatecurrent] unable to save Alternate Current config!")
-        // Keep `modified = true` so the next `on_world_save` retries once a world dir is active.
     }
 }
 
@@ -79,23 +73,28 @@ pub fn on_init() needs { marrow.Core, marrow.Save } {
     }
     marrow.Core.log(
         .Info,
-        "[alternatecurrent] Initialized (unofficial port of ${MOD_NAME} ${UPSTREAM_VERSION}; live RedstoneWireBlock hook pending Marrow core)",
+        "[alternatecurrent] Initialized (unofficial port of ${MOD_NAME} ${UPSTREAM_VERSION}, RWE1 evaluator ready)",
     )
 }
 
-/// Flushes pending state, resets per-dimension handlers, and drops the persistent state box.
+/// Resets per-dimension handlers and drops the persistent state box on shutdown.
+/// The Marrow runtime automatically releases the exclusive `RWE1` handler slot
+/// on world unload, server stop, disable, quarantine, and shutdown.
 pub fn on_shutdown() needs { marrow.Core } {
     if marrow.state_try_claim<StateAnchor>() is .Ready { lease } {
         let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+        log_rwe_stats_if_changed(mut sl[0u64])
         reset_world_handlers(mut sl[0u64])
         sl[0u64].world_loaded = false
+        sl[0u64].wire_hook_wired = false
         marrow.state_release<StateAnchor>(move lease)
     }
     marrow.state_drop<StateAnchor>()
 }
 
-/// Resets per-dimension `WireHandler`s and loads the per-world `alternate-current.conf` blob.
-pub fn on_world_load() needs { marrow.Core, marrow.Save } {
+/// Resets per-dimension `WireHandler`s, loads the per-world `alternate-current.conf` blob,
+/// and claims or releases the exclusive `RWE1` redstone wire handler slot.
+pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
     let .Some(lease) = claim_state() else { return }
     defer marrow.state_release<StateAnchor>(move lease)
     let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
@@ -134,19 +133,22 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
     sl[0u64].initialized = true
     sl[0u64].world_loaded = true
     sl[0u64].world_load_count += 1u64
+    let _rwe_ok: bool = sync_rwe_handler(mut sl[0u64])
     let en_str: str = if sl[0u64].cfg.enabled { "true" } else { "false" }
+    let rwe_str: str = if sl[0u64].wire_hook_wired { "active" } else { "vanilla" }
     let ord_str: str = update_order_id(sl[0u64].cfg.update_order)
-    marrow.Core.log(.Info, "[alternatecurrent] World config loaded: enabled=${en_str}, update-order=${ord_str}")
+    marrow.Core.log(.Info, "[alternatecurrent] World config loaded: enabled=${en_str}, update-order=${ord_str}, rwe1=${rwe_str}")
 }
 
 /// Persists the per-world `alternate-current.conf` blob when `modified` is `true`
-/// (matching upstream `MinecraftServerMixin` on `saveAllChunks`).
+/// (matching upstream `MinecraftServerMixin` on `saveAllChunks`) and logs `RWE1` stats if changed.
 pub fn on_world_save() needs { marrow.Core, marrow.Save } {
     let .Ready { lease } = marrow.state_try_claim<StateAnchor>() else { return }
     defer marrow.state_release<StateAnchor>(move lease)
     let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
     sl[0u64].world_save_count += 1u64
     save_config_if_modified(mut sl[0u64], false)
+    log_rwe_stats_if_changed(mut sl[0u64])
 }
 
 /// Reloads the global `.bcfg` `debug` flag (and defaults if no world is loaded yet).
@@ -181,14 +183,13 @@ pub fn on_command_exec() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
         return
     }
 
+    let prev_enabled: bool = sl[0u64].cfg.enabled
     let out: CommandOutcome = exec_ac_command(mut sl[0u64].cfg, move cmd, ce.perm_level)
     if !out.handled {
         return
     }
 
     if out.denied {
-        // Consume on the raw HOOK_COMMAND_EXEC path as defense-in-depth; Brigadier already
-        // blocks perm_level 0 before invoking `executeServer`.
         marrow.Core.cancel_event()
         sl[0u64].cmd_denied_count += 1u64
         sl[0u64].last_reply = out.message.clone()
@@ -202,11 +203,16 @@ pub fn on_command_exec() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
     sl[0u64].last_reply_ok = out.ok
 
     if out.ok {
-        // `Mc264Brigadier.executeServer` maps `cancel_event()` -> return code 1 (SINGLE_SUCCESS).
         marrow.Core.cancel_event()
     }
 
     if out.config_changed {
+        if sl[0u64].cfg.enabled != prev_enabled || (sl[0u64].cfg.enabled && !sl[0u64].wire_hook_wired) {
+            if !sl[0u64].cfg.enabled {
+                log_rwe_stats_if_changed(mut sl[0u64])
+            }
+            let _ok: bool = sync_rwe_handler(mut sl[0u64])
+        }
         save_config_if_modified(mut sl[0u64], false)
     }
 
@@ -221,4 +227,13 @@ pub fn on_command_exec() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
         }
         profiler_results_clear(mut sl[0u64].profiler_results)
     }
+}
+
+/// Evaluates batched server-side vanilla `RedstoneWireBlock` updates via `RWE1`
+/// (`EXT_HOOK_ID_REDSTONE_WIRE = 10`).
+pub fn on_redstone_wire() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Ready { lease } = marrow.state_try_claim<StateAnchor>() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    handle_rwe_event(mut sl[0u64])
 }

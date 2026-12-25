@@ -1,12 +1,19 @@
 namespace alternatecurrent
 
-// Compact redstone cell snapshot, zero-allocation `CellCache`, and batched
-// `WireOp` / `WireEvent` protocol types (with exact 8-byte cell and 24-byte op
-// binary codecs matching the proposed `RWE1` batched host interface).
+// Compact redstone cell snapshot, zero-allocation `CellCache` (with Tier-0
+// inline `5x5x5` prefetch and Tier-1 chunk-aligned `16x5x16` `RWE1` brick cache),
+// `CellProbe` service, and `WireOp` / `WireEvent` protocol codecs.
+//
+// Internal `RedstoneCell` signal nibbles and `WireOp.dir` use Alternate Current's
+// clockwise `DIR_*` indices (`0=W, 1=N, 2=E, 3=S, 4=D, 5=U`).
+// Marrow's `RWE1` wire format (`marrow.RedstoneCell` / `marrow.RedstoneWireOp`)
+// uses canonical `prim.FACE_*` indices (`0=D, 1=U, 2=N, 3=S, 4=W, 5=E`).
+// `decode_rwe_cell_8b` and `encode_rwe_op_24b` convert between them with zero
+// heap allocations.
 
-/// `RedstoneCell.flags`: block is `minecraft:redstone_wire`.
+/// `RedstoneCell.flags`: block is `minecraft:redstone_wire` (matches `marrow.RWE_CELL_WIRE`).
 pub const CELL_WIRE: u8 = 1u8 << 0u8
-/// `RedstoneCell.flags`: `state.isAir()` is `true`.
+/// `RedstoneCell.flags`: `state.isAir()` is `true` (matches `marrow.RWE_CELL_AIR`).
 pub const CELL_AIR: u8 = 1u8 << 1u8
 /// `RedstoneCell.flags`: `state.isRedstoneConductor(level, pos)` is `true` (non-wire only).
 pub const CELL_CONDUCTOR: u8 = 1u8 << 2u8
@@ -45,6 +52,56 @@ pub const WIRE_EV_REMOVED: u8 = 2u8
 /// `WireEvent.kind`: `RedstoneWireBlock.neighborChanged` (at `HEAD`).
 pub const WIRE_EV_UPDATED: u8 = 3u8
 
+/// Inline `RWE1` prefetch cube side length (`5x5x5 = 125` cells = `1000` bytes).
+pub const PREFETCH_SIDE: i32 = 5i32
+/// Inline `RWE1` prefetch byte length (`1000` bytes).
+pub const PREFETCH_BYTES: u64 = 1000u64
+
+/// Live `RWE1` probe brick X width (chunk-aligned so each brick hits 1 `LevelChunk`).
+pub const BRICK_SX: u16 = 16u16
+/// Live `RWE1` probe brick Y height (event-anchored at `anchor_y - 2` so flat circuits fit in 1 slab).
+pub const BRICK_SY: u16 = 5u16
+/// Live `RWE1` probe brick Z depth (chunk-aligned so each brick hits 1 `LevelChunk`).
+pub const BRICK_SZ: u16 = 16u16
+/// Cells per live probe brick (`16 * 5 * 16 = 1280 <= RWE_PROBE_BOX_MAX_CELLS`).
+pub const BRICK_CELLS: u64 = 1280u64
+/// Raw bytes per live probe brick (`1280 * 8 = 10240` bytes).
+pub const BRICK_BYTES: u64 = 10240u64
+/// Maximum cached live probe bricks before ring eviction (`64 * 10 KiB = 640 KiB` cap).
+pub const MAX_CACHED_BRICKS: u64 = 64u64
+/// Horizontal Minecraft world coordinate bound (`[-30_000_000, 30_000_000)`).
+pub const WORLD_HORIZ_LIMIT: i32 = 30_000_000i32
+
+/// On-demand batched `RWE1` cell probe backend used by `CellCache` when `live_probe` is `true`.
+pub shareable service CellProbe {
+    /// Probes a `sx * sy * sz` box of 8-byte `RWE1` cells (`prim.FACE_*` nibbles) into `out`.
+    /// Returns the number of cells written, or `-1` when probing is unavailable.
+    fn probe_box(dim: i32, min_x: i32, min_y: i32, min_z: i32, sx: u16, sy: u16, sz: u16, mut out: [u8]) -> i64
+    /// Probes `packed_pos` (`BlockPos.asLong()`) into `out` as 8-byte `RWE1` cells (`prim.FACE_*` nibbles).
+    /// Returns the number of cells written, or `-1` when probing is unavailable.
+    fn probe_batch(dim: i32, packed_pos: [u64], mut out: [u8]) -> i64
+}
+
+/// No-op `CellProbe` layer for offline / in-memory `SimWireWorld` tests.
+pub layer OfflineCellProbe(): CellProbe {
+    fn probe_box(_dim: i32, _min_x: i32, _min_y: i32, _min_z: i32, _sx: u16, _sy: u16, _sz: u16, mut _out: [u8]) -> i64 {
+        -1i64
+    }
+    fn probe_batch(_dim: i32, _packed_pos: [u64], mut _out: [u8]) -> i64 {
+        -1i64
+    }
+}
+
+/// Live `CellProbe` layer forwarding directly to `marrow.WorldRead.redstone_wire_probe_*`.
+pub layer LiveRweCellProbe(): CellProbe needs { marrow.WorldRead } {
+    fn probe_box(dim: i32, min_x: i32, min_y: i32, min_z: i32, sx: u16, sy: u16, sz: u16, mut out: [u8]) -> i64 {
+        marrow.WorldRead.redstone_wire_probe_box(dim, min_x, min_y, min_z, sx, sy, sz, mut out)
+    }
+    fn probe_batch(dim: i32, packed_pos: [u64], mut out: [u8]) -> i64 {
+        marrow.WorldRead.redstone_wire_probe_batch(dim, packed_pos, mut out)
+    }
+}
+
 /// Compact per-block redstone snapshot read by `WireHandler`.
 ///
 /// `weak_packed` and `strong_packed` store six 4-bit nibbles indexed by `DIR_*` (`0..=5`),
@@ -60,7 +117,7 @@ pub struct RedstoneCell {
     pub weak_packed: u32
     /// Six 4-bit strong signal strengths (`state.getDirectSignal`) indexed by `DIR_*`.
     pub strong_packed: u32
-    /// Optional opaque block-state ID (used to preserve wire shape on `shapeUpdate`).
+    /// Optional opaque block-state ID (`0` lets `RWE1` use `lastWireState` after `SET_POWER`/`BREAK_WIRE`).
     pub state_id: u32
 }
 
@@ -79,7 +136,7 @@ pub struct WireOp {
     pub pos: BlockPos3
     /// Originating wire position (equals `pos` for `SET_POWER`/`BREAK_WIRE`).
     pub wire_pos: BlockPos3
-    /// Wire `BlockState` ID associated with this op (0 when host resolves from `wire_pos` + `power`).
+    /// Wire `BlockState` ID associated with this op (`0` when host resolves from `lastWireState`).
     pub wire_state_id: u32
 }
 
@@ -143,6 +200,36 @@ pub fn pack_signals(sigs: [u8; 6]) -> u32 {
     out
 }
 
+/// Remaps six 4-bit signal nibbles from `prim.FACE_*` order (`0=D,1=U,2=N,3=S,4=W,5=E`)
+/// to Alternate Current `DIR_*` order (`0=W,1=N,2=E,3=S,4=D,5=U`).
+pub fn remap_signals_face_to_dir(fp: u32) -> u32 {
+    if fp == 0u32 {
+        return 0u32
+    }
+    let d: u32 = fp & 0x0Fu32
+    let u: u32 = (fp >> 4u32) & 0x0Fu32
+    let n: u32 = (fp >> 8u32) & 0x0Fu32
+    let s: u32 = (fp >> 12u32) & 0x0Fu32
+    let w: u32 = (fp >> 16u32) & 0x0Fu32
+    let e: u32 = (fp >> 20u32) & 0x0Fu32
+    w | (n << 4u32) | (e << 8u32) | (s << 12u32) | (d << 16u32) | (u << 20u32)
+}
+
+/// Remaps six 4-bit signal nibbles from Alternate Current `DIR_*` order (`0=W,1=N,2=E,3=S,4=D,5=U`)
+/// to `prim.FACE_*` order (`0=D,1=U,2=N,3=S,4=W,5=E`).
+pub fn remap_signals_dir_to_face(dp: u32) -> u32 {
+    if dp == 0u32 {
+        return 0u32
+    }
+    let w: u32 = dp & 0x0Fu32
+    let n: u32 = (dp >> 4u32) & 0x0Fu32
+    let e: u32 = (dp >> 8u32) & 0x0Fu32
+    let s: u32 = (dp >> 12u32) & 0x0Fu32
+    let d: u32 = (dp >> 16u32) & 0x0Fu32
+    let u: u32 = (dp >> 20u32) & 0x0Fu32
+    d | (u << 4u32) | (n << 8u32) | (s << 12u32) | (w << 16u32) | (e << 20u32)
+}
+
 /// Extracts the weak signal (`0..=15`) for `i_dir` (`0..=5`) from `c`.
 pub fn cell_weak_signal(c: RedstoneCell, i_dir: u8) -> i8 {
     if i_dir >= 6u8 {
@@ -184,10 +271,9 @@ pub fn cell_can_survive(c: RedstoneCell) -> bool {
     (c.flags & CELL_CAN_SURVIVE) != 0u8
 }
 
-/// Encodes `c` (excluding `state_id`) into 8 little-endian bytes at `out[off..off+8]`.
-/// Returns `false` if `out` is too small.
+/// Encodes `c` (in internal `DIR_*` nibble order, excluding `state_id`) into 8 bytes at `out[off..off+8]`.
 pub fn encode_cell_8b(c: RedstoneCell, mut out: [u8], off: u64) -> bool {
-    if off + REDSTONE_CELL_WIRE_BYTES > out.len() {
+    if off > out.len() || out.len() - off < REDSTONE_CELL_WIRE_BYTES {
         return false
     }
     out[off] = c.flags
@@ -201,9 +287,9 @@ pub fn encode_cell_8b(c: RedstoneCell, mut out: [u8], off: u64) -> bool {
     true
 }
 
-/// Decodes an 8-byte little-endian `RedstoneCell` from `src[off..off+8]`.
+/// Decodes an 8-byte `RedstoneCell` (in internal `DIR_*` nibble order) from `src[off..off+8]`.
 pub fn decode_cell_8b(src: [u8], off: u64) -> Option<RedstoneCell> {
-    if off + REDSTONE_CELL_WIRE_BYTES > src.len() {
+    if off > src.len() || src.len() - off < REDSTONE_CELL_WIRE_BYTES {
         return .None
     }
     let weak: u32 = src[off + 2u64].to_u32()
@@ -221,10 +307,41 @@ pub fn decode_cell_8b(src: [u8], off: u64) -> Option<RedstoneCell> {
     })
 }
 
-/// Encodes `op` into 24 little-endian bytes at `out[off..off+24]`:
-/// `kind:u8, flags:u8, power:u8, dir:u8, wire_state_id:u32, pos64:u64, wire_pos64:u64`.
+/// Decodes an 8-byte Marrow `RWE1` cell (`prim.FACE_*` nibble order) at `src[off..off+8]`
+/// into an internal `RedstoneCell` (`DIR_*` nibble order). Skips nibble remapping for
+/// non-signal-source blocks.
+pub fn decode_rwe_cell_8b(src: [u8], off: u64) -> RedstoneCell {
+    if off > src.len() || src.len() - off < REDSTONE_CELL_WIRE_BYTES {
+        return cell_air()
+    }
+    let fl: u8 = src[off]
+    if (fl & CELL_SIGNAL_SOURCE) == 0u8 {
+        return RedstoneCell {
+            flags: fl,
+            power: src[off + 1u64] & 0x0Fu8,
+            weak_packed: 0u32,
+            strong_packed: 0u32,
+            state_id: 0u32,
+        }
+    }
+    let wf: u32 = src[off + 2u64].to_u32()
+        | (src[off + 3u64].to_u32() << 8u32)
+        | (src[off + 4u64].to_u32() << 16u32)
+    let sf: u32 = src[off + 5u64].to_u32()
+        | (src[off + 6u64].to_u32() << 8u32)
+        | (src[off + 7u64].to_u32() << 16u32)
+    RedstoneCell {
+        flags: fl,
+        power: src[off + 1u64] & 0x0Fu8,
+        weak_packed: remap_signals_face_to_dir(wf),
+        strong_packed: remap_signals_face_to_dir(sf),
+        state_id: 0u32,
+    }
+}
+
+/// Encodes `op` (in internal `DIR_*` order) into 24 little-endian bytes at `out[off..off+24]`.
 pub fn encode_wire_op_24b(op: WireOp, mut out: [u8], off: u64) -> bool {
-    if off + WIRE_OP_WIRE_BYTES > out.len() {
+    if off > out.len() || out.len() - off < WIRE_OP_WIRE_BYTES {
         return false
     }
     out[off] = op.kind
@@ -237,10 +354,32 @@ pub fn encode_wire_op_24b(op: WireOp, mut out: [u8], off: u64) -> bool {
     ok0 && ok1 && ok2
 }
 
-/// Decodes a 24-byte little-endian `WireOp` from `src[off..off+24]`.
-/// Rejects unknown `kind` values and invalid `dir` values on `SHAPE_UPDATE`.
+/// Encodes `op` into Marrow's canonical 24-byte `RWE1` `RedstoneWireOp` format
+/// (converting `SHAPE_UPDATE` `dir` from `DIR_*` to `prim.FACE_*`, else `prim.FACE_NONE`).
+pub fn encode_rwe_op_24b(op: WireOp, mut out: [u8], off: u64) -> bool {
+    let mc_dir: u8 = if op.kind == WIRE_OP_SHAPE_UPDATE {
+        dir_to_mc_face(op.dir)
+    } else {
+        prim.FACE_NONE
+    }
+    marrow.encode_redstone_wire_op(
+        marrow.RedstoneWireOp {
+            kind: op.kind,
+            flags: op.flags & marrow.RWE_OP_FLAG_MASK,
+            power: op.power & 0x0Fu8,
+            dir: mc_dir,
+            wire_state_id: op.wire_state_id,
+            pos64: pack_pos3(op.pos),
+            wire_pos64: pack_pos3(op.wire_pos),
+        },
+        mut out,
+        off,
+    )
+}
+
+/// Decodes a 24-byte little-endian `WireOp` (in internal `DIR_*` order) from `src[off..off+24]`.
 pub fn decode_wire_op_24b(src: [u8], off: u64) -> Option<WireOp> {
-    if off + WIRE_OP_WIRE_BYTES > src.len() {
+    if off > src.len() || src.len() - off < WIRE_OP_WIRE_BYTES {
         return .None
     }
     let kind: u8 = src[off]
@@ -265,13 +404,32 @@ pub fn decode_wire_op_24b(src: [u8], off: u64) -> Option<WireOp> {
     })
 }
 
-/// Reusable, zero-allocation (after warmup) sparse `BlockPos3 -> RedstoneCell` cache.
-/// Used both as the backing store for `SimWireWorld` and as the batched-probe cache
-/// for the future `RWE1` live host bridge.
+/// Floor division of `v` by `16` (exact for negative and positive coordinates).
+pub fn floor_div16(v: i32) -> i32 {
+    if v >= 0i32 { v / 16i32 } else { (v - 15i32) / 16i32 }
+}
+
+/// Floor division of `v` by `5` (exact for negative and positive coordinates).
+pub fn floor_div5(v: i32) -> i32 {
+    if v >= 0i32 { v / 5i32 } else { (v - 4i32) / 5i32 }
+}
+
+@overflow(wrap)
+priv fn pack_brick_key(bx: i32, by: i32, bz: i32) -> u64 {
+    pack_pos(bx, by, bz)
+}
+
+/// Reusable, zero-allocation (after warmup) `BlockPos3 -> RedstoneCell` cache.
+///
+/// Supports two modes:
+/// - Offline (`live_probe == false`): sparse `PosMap -> Vec<RedstoneCell>` used by `SimWireWorld`.
+/// - Live (`live_probe == true`): Tier-0 inline `5x5x5` raw `RWE1` prefetch, optional sparse
+///   `probe_batch` overrides, and Tier-1 chunk-aligned `16x5x16` raw `RWE1` bricks (bounded to
+///   `MAX_CACHED_BRICKS = 64` with ring eviction; zero per-cell hashing on insert).
 pub struct CellCache {
-    /// Position-to-slot index map.
+    /// Sparse position-to-slot index map (offline store and `probe_batch` entries).
     priv index: PosMap
-    /// Flat cell storage; slots `0..len` are active in the current generation.
+    /// Flat sparse cell storage; slots `0..len` are active in the current generation.
     priv cells: Vec<RedstoneCell>
     /// Number of active slots in `cells`.
     priv len: u64
@@ -279,17 +437,57 @@ pub struct CellCache {
     pub min_y: i32
     /// Inclusive maximum world Y (default `319`).
     pub max_y: i32
-    /// When `true`, cache misses are counted in `miss_count` and appended to `misses`.
+    /// Active dimension ID used when `live_probe` is `true`.
+    pub dim: i32
+    /// When `true`, misses consult Tier-0 prefetch and Tier-1 `CellProbe.probe_box` bricks.
+    pub live_probe: bool
+    /// Whether `pf_buf` holds a valid `5x5x5` `RWE1` prefetch at `(pf_min_x, pf_min_y, pf_min_z)`.
+    pub pf_valid: bool
+    /// Minimum X of the inline `5x5x5` prefetch.
+    pub pf_min_x: i32
+    /// Minimum Y of the inline `5x5x5` prefetch.
+    pub pf_min_y: i32
+    /// Minimum Z of the inline `5x5x5` prefetch.
+    pub pf_min_z: i32
+    /// Raw `1000`-byte inline `5x5x5` prefetch buffer (allocated once in live mode).
+    pub pf_buf: Vec<u8>
+    /// Y-slab anchor (`event_y - 2`) so flat circuits at `event_y` stay in one 5-high brick slab.
+    priv brick_y_base: i32
+    /// Map of packed `(bx, by, bz)` brick key -> slot index (`0..MAX_CACHED_BRICKS`).
+    priv brick_map: PosMap
+    /// Stored brick keys for each occupied slot (used when ring-evicting).
+    priv brick_keys: Vec<u64>
+    /// Whether each brick slot is occupied in the current generation.
+    priv brick_used: u64
+    /// Next slot to overwrite once `brick_used == MAX_CACHED_BRICKS`.
+    priv brick_cursor: u64
+    /// Flat raw `RWE1` bytes (`slot * BRICK_BYTES .. (slot + 1) * BRICK_BYTES`).
+    priv brick_buf: Vec<u8>
+    /// 1-entry hot brick cache flag.
+    priv has_last_brick: bool
+    /// 1-entry hot brick packed key.
+    priv last_brick_key: u64
+    /// 1-entry hot brick slot index.
+    priv last_brick_slot: u64
+    /// When `true` (offline mode), cache misses are appended to `misses`.
     pub track_misses: bool
-    /// Total number of `cell_cache_get` calls that missed `index`.
+    /// Total number of `cell_cache_get` calls that missed.
     pub miss_count: u64
     /// Total number of `cell_cache_get` calls.
     pub read_count: u64
+    /// Total `CellProbe.probe_box` calls issued since last `cell_cache_reset_probe_stats`.
+    pub probe_box_count: u64
+    /// Total `CellProbe.probe_batch` calls issued since last `cell_cache_reset_probe_stats`.
+    pub probe_batch_count: u64
+    /// Total cells fetched via `probe_box` and `probe_batch`.
+    pub probed_cells: u64
+    /// Total failed probe calls (returned `< 0`).
+    pub probe_fail_count: u64
     /// Packed keys of missed positions when `track_misses` is `true`.
     pub misses: Vec<u64>
 }
 
-/// Creates an empty `CellCache` with standard Overworld height bounds `[-64, 319]`.
+/// Creates an empty offline `CellCache` with height bounds `[min_y, max_y]`.
 pub fn cell_cache_new(min_y: i32, max_y: i32) -> CellCache {
     CellCache {
         index: pos_map_new(),
@@ -297,14 +495,49 @@ pub fn cell_cache_new(min_y: i32, max_y: i32) -> CellCache {
         len: 0u64,
         min_y,
         max_y,
+        dim: 0i32,
+        live_probe: false,
+        pf_valid: false,
+        pf_min_x: 0i32,
+        pf_min_y: 0i32,
+        pf_min_z: 0i32,
+        pf_buf: Vec.new<u8>(),
+        brick_y_base: 0i32,
+        brick_map: pos_map_new(),
+        brick_keys: Vec.new<u64>(),
+        brick_used: 0u64,
+        brick_cursor: 0u64,
+        brick_buf: Vec.new<u8>(),
+        has_last_brick: false,
+        last_brick_key: 0u64,
+        last_brick_slot: 0u64,
         track_misses: false,
         miss_count: 0u64,
         read_count: 0u64,
+        probe_box_count: 0u64,
+        probe_batch_count: 0u64,
+        probed_cells: 0u64,
+        probe_fail_count: 0u64,
         misses: Vec.new<u64>(),
     }
 }
 
-/// Pre-allocates storage for at least `cap` cached cells.
+/// Creates a live `RWE1` `CellCache` with pre-allocated `1000`-byte inline prefetch
+/// and `initial_bricks` chunk-aligned `16x5x16` brick slots.
+pub fn cell_cache_new_live(initial_bricks: u64) -> CellCache {
+    let c: CellCache = cell_cache_new(-64i32, 319i32)
+    c.live_probe = true
+    c.pf_buf = Vec.filled<u8>(PREFETCH_BYTES, 0u8)
+    pos_map_reserve(mut c.brick_map, MAX_CACHED_BRICKS)
+    c.brick_keys = Vec.filled<u64>(MAX_CACHED_BRICKS, 0u64)
+    let nb: u64 = if initial_bricks > MAX_CACHED_BRICKS { MAX_CACHED_BRICKS } else { initial_bricks }
+    if nb > 0u64 {
+        c.brick_buf = Vec.filled<u8>(nb * BRICK_BYTES, 0u8)
+    }
+    c
+}
+
+/// Pre-allocates sparse storage for at least `cap` cached cells.
 pub fn cell_cache_reserve(mut c: CellCache, cap: u64) {
     pos_map_reserve(mut c.index, cap)
     while c.cells.len() < cap {
@@ -312,16 +545,44 @@ pub fn cell_cache_reserve(mut c: CellCache, cap: u64) {
     }
 }
 
-/// Clears all cached cells in O(1) while preserving allocated capacity.
+/// Clears all cached cells, inline prefetch validity, and live bricks in O(1)
+/// while preserving all allocated buffers.
 pub fn cell_cache_clear(mut c: CellCache) {
     pos_map_clear(mut c.index)
     c.len = 0u64
+    c.pf_valid = false
+    pos_map_clear(mut c.brick_map)
+    c.brick_used = 0u64
+    c.brick_cursor = 0u64
+    c.has_last_brick = false
     c.miss_count = 0u64
     c.read_count = 0u64
     c.misses.clear()
 }
 
-/// Inserts or updates the cached cell at `pos`.
+/// Prepares a live `CellCache` for a new `RWE1` dispatch (clears stale bricks/sparse cells in O(1)
+/// and sets `dim`, `[min_y, max_y]`, and the Y-slab anchor `anchor_y - 2`).
+pub fn cell_cache_begin_live(mut c: CellCache, dim: i32, min_y: i32, max_y: i32, anchor_y: i32, keep_anchor: bool) {
+    cell_cache_clear(mut c)
+    c.dim = dim
+    c.min_y = min_y
+    c.max_y = max_y
+    if !keep_anchor {
+        c.brick_y_base = anchor_y - 2i32
+    }
+}
+
+/// Marks the already-filled `c.pf_buf` as a valid `5x5x5` prefetch centered at `(cx, cy, cz)`.
+pub fn cell_cache_activate_prefetch(mut c: CellCache, cx: i32, cy: i32, cz: i32) {
+    if c.pf_buf.len() >= PREFETCH_BYTES {
+        c.pf_min_x = cx - 2i32
+        c.pf_min_y = cy - 2i32
+        c.pf_min_z = cz - 2i32
+        c.pf_valid = true
+    }
+}
+
+/// Inserts or updates a sparse cached cell at `pos`.
 pub fn cell_cache_set(mut c: CellCache, pos: BlockPos3, cell: RedstoneCell) {
     let key: u64 = pack_pos3(pos)
     let existing: u32 = pos_map_get(c.index, key)
@@ -339,22 +600,158 @@ pub fn cell_cache_set(mut c: CellCache, pos: BlockPos3, cell: RedstoneCell) {
     let _prev: u32 = pos_map_insert(mut c.index, key, slot.to_u32())
 }
 
-/// Removes `pos` from the cache if present.
+/// Removes `pos` from the sparse cache if present.
 pub fn cell_cache_remove(mut c: CellCache, pos: BlockPos3) {
     let _prev: u32 = pos_map_remove(mut c.index, pack_pos3(pos))
 }
 
-/// Returns `true` if `pos` is explicitly present in `c`.
+/// Returns `true` if `pos` is explicitly present in the sparse cache.
 pub fn cell_cache_contains(c: CellCache, pos: BlockPos3) -> bool {
     pos_map_get(c.index, pack_pos3(pos)) != POS_MAP_NONE
 }
 
-/// Reads the cell at `pos`, returning `cell_out_of_bounds()` outside `[min_y, max_y]`
-/// and `cell_air()` on an in-bounds miss (recording the miss when `track_misses` is set).
-pub fn cell_cache_get(mut c: CellCache, pos: BlockPos3) -> RedstoneCell {
+/// Probes a sparse slice of `BlockPos.asLong()` keys via `CellProbe.probe_batch`
+/// into `scratch` (must hold at least `keys.len() * 8` bytes) and stores them in `c`.
+/// Returns the number of cells loaded, or `0` on failure.
+pub fn cell_cache_probe_batch(mut c: CellCache, keys: [u64], mut scratch: [u8]) -> u64 needs { CellProbe } {
+    let n: u64 = keys.len()
+    if n == 0u64 || n > marrow.RWE_PROBE_BATCH_MAX_CELLS || scratch.len() < n * REDSTONE_CELL_WIRE_BYTES {
+        return 0u64
+    }
+    c.probe_batch_count += 1u64
+    let got: i64 = CellProbe.probe_batch(c.dim, keys, mut scratch[0u64..(n * REDSTONE_CELL_WIRE_BYTES)])
+    if got != n.to_i64() {
+        c.probe_fail_count += 1u64
+        return 0u64
+    }
+    c.probed_cells += n
+    let i: u64 = 0u64
+    while i < n {
+        let pos: BlockPos3 = unpack_pos(keys[i])
+        let cell: RedstoneCell = decode_rwe_cell_8b(scratch, i * REDSTONE_CELL_WIRE_BYTES)
+        cell_cache_set(mut c, pos, cell)
+        i += 1u64
+    }
+    n
+}
+
+priv fn ensure_brick_slot_bytes(mut c: CellCache, slot: u64) {
+    let need: u64 = (slot + 1u64) * BRICK_BYTES
+    if c.brick_buf.len() >= need {
+        return
+    }
+    let cur_bricks: u64 = c.brick_buf.len() / BRICK_BYTES
+    let next_bricks: u64 = if cur_bricks == 0u64 { 4u64 } else { cur_bricks * 2u64 }
+    let target_bricks: u64 = if next_bricks > MAX_CACHED_BRICKS { MAX_CACHED_BRICKS } else { next_bricks }
+    let target_bytes: u64 = if target_bricks * BRICK_BYTES < need { need } else { target_bricks * BRICK_BYTES }
+    while c.brick_buf.len() < target_bytes {
+        c.brick_buf.push(0u8)
+    }
+}
+
+priv fn cell_cache_get_live(mut c: CellCache, pos: BlockPos3) -> RedstoneCell needs { CellProbe } {
+    if pos.x < -WORLD_HORIZ_LIMIT || pos.x >= WORLD_HORIZ_LIMIT || pos.z < -WORLD_HORIZ_LIMIT || pos.z >= WORLD_HORIZ_LIMIT {
+        return cell_out_of_bounds()
+    }
+    // Tier 0: inline 5x5x5 prefetch (0 hashing, 0 FFM upcalls).
+    if c.pf_valid {
+        let dx: i32 = pos.x - c.pf_min_x
+        let dy: i32 = pos.y - c.pf_min_y
+        let dz: i32 = pos.z - c.pf_min_z
+        if dx >= 0i32 && dx < PREFETCH_SIDE && dy >= 0i32 && dy < PREFETCH_SIDE && dz >= 0i32 && dz < PREFETCH_SIDE {
+            let idx: u64 = ((dy * PREFETCH_SIDE + dz) * PREFETCH_SIDE + dx).to_u64()
+            return decode_rwe_cell_8b(c.pf_buf.view_of(), idx * REDSTONE_CELL_WIRE_BYTES)
+        }
+    }
+    // Optional sparse entries (populated by `cell_cache_probe_batch`).
+    if c.len > 0u64 {
+        let sslot: u32 = pos_map_get(c.index, pack_pos3(pos))
+        if sslot != POS_MAP_NONE {
+            return c.cells[sslot.to_u64()]
+        }
+    }
+    // Tier 1: chunk-aligned 16x5x16 brick cache.
+    let bx: i32 = floor_div16(pos.x)
+    let by: i32 = floor_div5(pos.y - c.brick_y_base)
+    let bz: i32 = floor_div16(pos.z)
+    let bmin_x: i32 = bx * 16i32
+    let bmin_y: i32 = c.brick_y_base + by * 5i32
+    let bmin_z: i32 = bz * 16i32
+    let bkey: u64 = pack_brick_key(bx, by, bz)
+
+    let slot: u64 = 0u64
+    let hit: bool = false
+    if c.has_last_brick && c.last_brick_key == bkey {
+        slot = c.last_brick_slot
+        hit = true
+    } else {
+        let found: u32 = pos_map_get(c.brick_map, bkey)
+        if found != POS_MAP_NONE {
+            slot = found.to_u64()
+            c.has_last_brick = true
+            c.last_brick_key = bkey
+            c.last_brick_slot = slot
+            hit = true
+        }
+    }
+
+    if !hit {
+        c.miss_count += 1u64
+        if c.brick_keys.len() < MAX_CACHED_BRICKS {
+            c.brick_keys = Vec.filled<u64>(MAX_CACHED_BRICKS, 0u64)
+        }
+        let target: u64 = if c.brick_used < MAX_CACHED_BRICKS {
+            c.brick_used
+        } else {
+            c.brick_cursor
+        }
+        ensure_brick_slot_bytes(mut c, target)
+        let base: u64 = target * BRICK_BYTES
+        let end: u64 = base + BRICK_BYTES
+        c.probe_box_count += 1u64
+        let bview: [u8] = c.brick_buf.view_of_mut()
+        let got: i64 = CellProbe.probe_box(
+            c.dim, bmin_x, bmin_y, bmin_z,
+            BRICK_SX, BRICK_SY, BRICK_SZ,
+            mut bview[base..end],
+        )
+        if got != BRICK_CELLS.to_i64() {
+            c.probe_fail_count += 1u64
+            return cell_air()
+        }
+        c.probed_cells += BRICK_CELLS
+        if c.brick_used < MAX_CACHED_BRICKS {
+            c.brick_used += 1u64
+        } else {
+            let old_key: u64 = c.brick_keys[target]
+            let _rm: u32 = pos_map_remove(mut c.brick_map, old_key)
+            c.brick_cursor = (target + 1u64) % MAX_CACHED_BRICKS
+        }
+        c.brick_keys[target] = bkey
+        let _ins: u32 = pos_map_insert(mut c.brick_map, bkey, target.to_u32())
+        c.has_last_brick = true
+        c.last_brick_key = bkey
+        c.last_brick_slot = target
+        slot = target
+    }
+
+    let lx: u64 = (pos.x - bmin_x).to_u64()
+    let ly: u64 = (pos.y - bmin_y).to_u64()
+    let lz: u64 = (pos.z - bmin_z).to_u64()
+    let cidx: u64 = (ly * 16u64 + lz) * 16u64 + lx
+    decode_rwe_cell_8b(c.brick_buf.view_of(), slot * BRICK_BYTES + cidx * REDSTONE_CELL_WIRE_BYTES)
+}
+
+/// Reads the cell at `pos`, returning `cell_out_of_bounds()` outside `[min_y, max_y]`.
+/// In live mode (`c.live_probe == true`), misses automatically fetch a chunk-aligned
+/// `16x5x16` brick via `CellProbe.probe_box`.
+pub fn cell_cache_get(mut c: CellCache, pos: BlockPos3) -> RedstoneCell needs { CellProbe } {
     c.read_count += 1u64
     if pos.y < c.min_y || pos.y > c.max_y {
         return cell_out_of_bounds()
+    }
+    if c.live_probe {
+        return cell_cache_get_live(mut c, pos)
     }
     let key: u64 = pack_pos3(pos)
     let slot: u32 = pos_map_get(c.index, key)
@@ -368,7 +765,7 @@ pub fn cell_cache_get(mut c: CellCache, pos: BlockPos3) -> RedstoneCell {
     cell_air()
 }
 
-/// Reads the cell at `pos` without mutating read/miss counters.
+/// Reads the cell at `pos` from the sparse store without probing or mutating counters.
 pub fn cell_cache_peek(c: CellCache, pos: BlockPos3) -> RedstoneCell {
     if pos.y < c.min_y || pos.y > c.max_y {
         return cell_out_of_bounds()

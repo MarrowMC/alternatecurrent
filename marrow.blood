@@ -6,7 +6,7 @@ Mod {
     version: "0.0.1"
     description: "An efficient and non-locational redstone dust implementation. Unofficial Marrow port of SpaceWalkerRS/alternate-current (1.9.0)."
     side: .Server
-    sdk: "^0.3.7"
+    sdk: "^0.3.8"
     mc: ["26.4.1"]
     license: "MIT"
     icon: "assets/alternate/current/icon.png"
@@ -32,6 +32,7 @@ Mod {
         .WorldSave,
         .ConfigReload,
         .CommandExec,
+        .RedstoneWire,
     ]
     commands: [
         Command {
