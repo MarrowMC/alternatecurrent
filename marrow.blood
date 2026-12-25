@@ -1,0 +1,66 @@
+// Unofficial Marrow port of SpaceWalkerRS/alternate-current (MIT, 1.9.0).
+// Not made by, endorsed by, or affiliated with Space Walker or Mojang Studios.
+Mod {
+    id: "alternatecurrent"
+    name: "Alternate Current (Unofficial Marrow Port)"
+    version: "0.0.1"
+    description: "An efficient and non-locational redstone dust implementation. Unofficial Marrow port of SpaceWalkerRS/alternate-current (1.9.0)."
+    side: .Server
+    sdk: "^0.3.7"
+    mc: ["26.4.1"]
+    license: "MIT"
+    icon: "assets/alternate/current/icon.png"
+    repo: "https://github.com/MarrowMC/alternatecurrent"
+    homepage: "https://github.com/MarrowMC/alternatecurrent"
+    issues: "https://github.com/MarrowMC/alternatecurrent/issues"
+    authors: ["MarrowMC", "Space Walker (upstream)"]
+    contributors: [
+        Credit { name: "MarrowMC (unofficial port)", role: "Author", homepage: "https://github.com/MarrowMC/alternatecurrent" },
+        Credit { name: "Space Walker (upstream)", role: "Author", homepage: "https://github.com/SpaceWalkerRS/alternate-current" },
+    ]
+    links: [
+        Link { key: "modmenu.modrinth", url: "https://modrinth.com/mod/alternate-current" },
+        Link { key: "modmenu.discord", url: "https://discord.gg/EJC9zkX" },
+    ]
+    has_config_screen: false
+    namespaces: ["alternatecurrent", "alternate-current"]
+    caps: [.WorldRead, .WorldWrite, .Save]
+    hooks: [
+        .Init,
+        .Shutdown,
+        .WorldLoad,
+        .WorldSave,
+        .ConfigReload,
+        .CommandExec,
+    ]
+    commands: [
+        Command {
+            name: "alternatecurrent"
+            side: .Server
+            perm_level: 1
+            executable: true
+            children: [
+                "on",
+                "off",
+                Literal {
+                    name: "updateOrder"
+                    executable: true
+                    children: [
+                        Arg {
+                            name: "updateOrder"
+                            kind: .Word
+                            executable: true
+                            suggestions: [
+                                "horizontal_first_outward",
+                                "horizontal_first_inward",
+                                "vertical_first_outward",
+                                "vertical_first_inward",
+                            ]
+                        },
+                    ]
+                },
+            ]
+        },
+    ]
+    deps: []
+}

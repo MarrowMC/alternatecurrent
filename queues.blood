@@ -1,0 +1,457 @@
+namespace alternatecurrent
+
+// Intrusive zero-allocation data structures for `WireHandler`:
+// - `WireConnection` and fixed-8-slot `WireConnectionManager`
+// - `PriorityQueue` (16-bucket descending-priority, FIFO-within-bucket, doubly-linked)
+// - `SimpleQueue` (singly-linked FIFO supporting live-append iteration)
+// - `UndoRec` and `OpMeta` (exact reverse-replay journal for speculative batching)
+
+/// Sentinel `NodeId` meaning "no node".
+pub const NO_NODE: u32 = 0xFFFF_FFFFu32
+/// Sentinel `WireId` meaning "no wire".
+pub const NO_WIRE: u32 = 0xFFFF_FFFFu32
+/// Maximum number of wire-to-wire connections a single `WireNode` can have
+/// (at most 2 per cardinal direction: diagonal-down and diagonal-up).
+pub const MAX_WIRE_CONNS: u64 = 8u64
+/// Sentinel offset in `WireConnectionManager.heads` meaning no connection in that direction.
+pub const NO_CONN_SLOT: u8 = 255u8
+
+/// `Node` flag: this node is a `WireNode`.
+pub const NF_WIRE: u8 = 1u8 << 0u8
+/// `Node` flag: non-wire redstone conductor (`isRedstoneConductor`).
+pub const NF_CONDUCTOR: u8 = 1u8 << 1u8
+/// `Node` flag: non-wire signal source (`isSignalSource`).
+pub const NF_SOURCE: u8 = 1u8 << 2u8
+/// `Node` flag: `state.isAir()`.
+pub const NF_AIR: u8 = 1u8 << 3u8
+/// `Node` flag: cached snapshot invalidated by a re-entrant update.
+pub const NF_INVALID: u8 = 1u8 << 4u8
+
+/// `WireNode` flag: wire was newly placed in `on_wire_added`.
+pub const WF_ADDED: u8 = 1u8 << 0u8
+/// `WireNode` flag: wire was removed in `on_wire_removed`.
+pub const WF_REMOVED: u8 = 1u8 << 1u8
+/// `WireNode` flag: wire failed `canSurvive` and will drop and turn to air on `setPower`.
+pub const WF_SHOULD_BREAK: u8 = 1u8 << 2u8
+/// `WireNode` flag: wire entered the BFS as a root.
+pub const WF_ROOT: u8 = 1u8 << 3u8
+/// `WireNode` flag: wire has been prepared by `discover`.
+pub const WF_DISCOVERED: u8 = 1u8 << 4u8
+/// `WireNode` flag: wire has been enqueued into `search`.
+pub const WF_SEARCHED: u8 = 1u8 << 5u8
+
+/// Directed connection from an owning `WireNode` to a neighboring `WireNode`.
+@derive(Copy, Eq)
+pub struct WireConnection {
+    /// `NodeId` of the connected `WireNode`.
+    pub wire_node: u32
+    /// Cardinal direction (`0..=3`) from owner to connected wire.
+    pub i_dir: u8
+    /// `true` if the owner can transmit power to the connected wire.
+    pub offer: bool
+    /// `true` if the connected wire can transmit power to the owner.
+    pub accept: bool
+}
+
+/// Fixed-capacity per-wire connection list matching upstream `WireConnectionManager`.
+/// Connections for each cardinal direction are stored contiguously because `set()`
+/// iterates `i_dir` in `0..4`.
+@derive(Copy, Eq)
+pub struct WireConnectionManager {
+    /// Inline connection slots (`0..total` are active).
+    pub items: [WireConnection; 8]
+    /// First slot index for each cardinal direction (`0..=3`), or `NO_CONN_SLOT`.
+    pub heads: [u8; 4]
+    /// Number of connections for each cardinal direction (`0..=2`).
+    pub counts: [u8; 4]
+    /// Total active connections (`0..=8`).
+    pub total: u8
+    /// 4-bit mask of cardinal directions that have at least one connection.
+    pub flow_total: u8
+    /// Outgoing flow direction derived from `flow_total`, or `FLOW_NONE` (`-1`).
+    pub i_flow_dir: i8
+}
+
+/// Returns an empty `WireConnection` sentinel.
+pub fn wire_conn_empty() -> WireConnection {
+    WireConnection { wire_node: NO_NODE, i_dir: 0u8, offer: false, accept: false }
+}
+
+/// Returns an empty `WireConnectionManager`.
+pub fn wire_conns_empty() -> WireConnectionManager {
+    let e: WireConnection = wire_conn_empty()
+    WireConnectionManager {
+        items: [e, e, e, e, e, e, e, e],
+        heads: [NO_CONN_SLOT, NO_CONN_SLOT, NO_CONN_SLOT, NO_CONN_SLOT],
+        counts: [0u8, 0u8, 0u8, 0u8],
+        total: 0u8,
+        flow_total: 0u8,
+        i_flow_dir: FLOW_NONE,
+    }
+}
+
+/// Clears all connections in `cm` without allocating.
+pub fn wire_conns_clear(mut cm: WireConnectionManager) {
+    cm.heads = [NO_CONN_SLOT, NO_CONN_SLOT, NO_CONN_SLOT, NO_CONN_SLOT]
+    cm.counts = [0u8, 0u8, 0u8, 0u8]
+    cm.total = 0u8
+    cm.flow_total = 0u8
+    cm.i_flow_dir = FLOW_NONE
+}
+
+/// Appends a connection for cardinal direction `i_dir` (`0..=3`).
+/// Callers add all connections for a given `i_dir` contiguously.
+pub fn wire_conns_add(mut cm: WireConnectionManager, wire_node: u32, i_dir: u8, offer: bool, accept: bool) {
+    let idx: u8 = cm.total
+    if idx.to_u64() >= MAX_WIRE_CONNS || i_dir >= 4u8 {
+        return
+    }
+    cm.items[idx.to_u64()] = WireConnection { wire_node, i_dir, offer, accept }
+    cm.total = idx + 1u8
+    let d: u64 = i_dir.to_u64()
+    if cm.heads[d] == NO_CONN_SLOT {
+        cm.heads[d] = idx
+        cm.flow_total = cm.flow_total | (1u8 << i_dir)
+    }
+    cm.counts[d] = cm.counts[d] + 1u8
+}
+
+/// Finalizes `i_flow_dir` from `flow_total` after all directions are scanned.
+pub fn wire_conns_finish(mut cm: WireConnectionManager) {
+    if cm.total > 0u8 {
+        cm.i_flow_dir = flow_out_for(cm.flow_total)
+    } else {
+        cm.i_flow_dir = FLOW_NONE
+    }
+}
+
+/// Header for the intrusive 16-bucket descending-priority, FIFO-within-bucket queue
+/// matching upstream `alternate.current.wire.PriorityQueue`.
+/// Per-node `prev`, `next`, and `priority` links live in `WireHandler`'s SoA arrays.
+@derive(Copy, Eq)
+pub struct PriorityQueue {
+    /// Last `NodeId` for each priority bucket `0..=15`, or `NO_NODE`.
+    pub tails: [u32; 16]
+    /// Highest-priority, oldest `NodeId`, or `NO_NODE`.
+    pub head: u32
+    /// Lowest-priority, newest `NodeId`, or `NO_NODE`.
+    pub tail: u32
+    /// Number of queued nodes.
+    pub size: u32
+}
+
+/// Creates an empty `PriorityQueue`.
+pub fn pq_new() -> PriorityQueue {
+    PriorityQueue {
+        tails: [
+            NO_NODE, NO_NODE, NO_NODE, NO_NODE,
+            NO_NODE, NO_NODE, NO_NODE, NO_NODE,
+            NO_NODE, NO_NODE, NO_NODE, NO_NODE,
+            NO_NODE, NO_NODE, NO_NODE, NO_NODE,
+        ],
+        head: NO_NODE,
+        tail: NO_NODE,
+        size: 0u32,
+    }
+}
+
+/// Returns `true` when `pq` has no queued nodes.
+pub fn pq_is_empty(pq: PriorityQueue) -> bool {
+    pq.head == NO_NODE
+}
+
+/// Returns `true` when `nid` is currently linked in `pq`.
+pub fn pq_contains(pq: PriorityQueue, prevs: [u32], nid: u32) -> bool {
+    nid != NO_NODE && (nid == pq.head || prevs[nid.to_u64()] != NO_NODE)
+}
+
+/// Clears `pq` and unlinks every currently queued node.
+pub fn pq_clear(mut pq: PriorityQueue, mut prevs: [u32], mut nexts: [u32]) {
+    let cur: u32 = pq.head
+    while cur != NO_NODE {
+        let nxt: u32 = nexts[cur.to_u64()]
+        prevs[cur.to_u64()] = NO_NODE
+        nexts[cur.to_u64()] = NO_NODE
+        cur = nxt
+    }
+    let i: u64 = 0u64
+    while i < PRIORITY_BUCKETS {
+        pq.tails[i] = NO_NODE
+        i += 1u64
+    }
+    pq.head = NO_NODE
+    pq.tail = NO_NODE
+    pq.size = 0u32
+}
+
+/// Unlinks `nid` (which must currently be in `pq`) in O(1).
+pub fn pq_remove_raw(
+    mut pq: PriorityQueue,
+    mut prevs: [u32],
+    mut nexts: [u32],
+    prios: [i8],
+    nid: u32,
+) {
+    let ni: u64 = nid.to_u64()
+    let prev: u32 = prevs[ni]
+    let next: u32 = nexts[ni]
+    let p: i8 = prios[ni]
+    let pb: u64 = p.to_u64()
+
+    if nid == pq.tail || p != prios[next.to_u64()] {
+        if nid == pq.head || p != prios[prev.to_u64()] {
+            pq.tails[pb] = NO_NODE
+        } else {
+            pq.tails[pb] = prev
+        }
+    }
+
+    if nid == pq.head {
+        pq.head = next
+    } else {
+        nexts[prev.to_u64()] = next
+    }
+    if nid == pq.tail {
+        pq.tail = prev
+    } else {
+        prevs[next.to_u64()] = prev
+    }
+
+    prevs[ni] = NO_NODE
+    nexts[ni] = NO_NODE
+    pq.size -= 1u32
+}
+
+/// Inserts `nid` (which must NOT currently be in `pq`) at `priority` (clamped `0..=15`),
+/// descending by priority and FIFO within the same priority.
+pub fn pq_insert_raw(
+    mut pq: PriorityQueue,
+    mut prevs: [u32],
+    mut nexts: [u32],
+    mut prios: [i8],
+    nid: u32,
+    priority: i8,
+) {
+    let p: i8 = clamp_power(priority)
+    let pb: u64 = p.to_u64()
+    let ni: u64 = nid.to_u64()
+    prios[ni] = p
+
+    if pq.head == NO_NODE {
+        pq.head = nid
+        pq.tail = nid
+    } else if p > prios[pq.head.to_u64()] {
+        nexts[ni] = pq.head
+        prevs[pq.head.to_u64()] = nid
+        pq.head = nid
+    } else if p <= prios[pq.tail.to_u64()] {
+        nexts[pq.tail.to_u64()] = nid
+        prevs[ni] = pq.tail
+        pq.tail = nid
+    } else {
+        // Guaranteed to find a non-null tail at some bucket >= pb.
+        let prev: u32 = NO_NODE
+        let i: u64 = pb
+        while i < PRIORITY_BUCKETS {
+            if pq.tails[i] != NO_NODE {
+                prev = pq.tails[i]
+                break
+            }
+            i += 1u64
+        }
+        let next: u32 = nexts[prev.to_u64()]
+        nexts[prev.to_u64()] = nid
+        prevs[ni] = prev
+        nexts[ni] = next
+        prevs[next.to_u64()] = nid
+    }
+
+    pq.tails[pb] = nid
+    pq.size += 1u32
+}
+
+/// Offers `nid` at `priority` (`0..=15`). Returns `false` if already queued at the
+/// same priority; moves `nid` to the tail of the new priority if queued at a different one.
+pub fn pq_offer_raw(
+    mut pq: PriorityQueue,
+    mut prevs: [u32],
+    mut nexts: [u32],
+    mut prios: [i8],
+    nid: u32,
+    priority: i8,
+) -> bool {
+    let p: i8 = clamp_power(priority)
+    if pq_contains(pq, prevs, nid) {
+        if prios[nid.to_u64()] == p {
+            return false
+        }
+        pq_remove_raw(mut pq, mut prevs, mut nexts, prios, nid)
+    }
+    pq_insert_raw(mut pq, mut prevs, mut nexts, mut prios, nid, p)
+    true
+}
+
+/// Removes and returns the highest-priority (oldest) `NodeId`, or `NO_NODE` if empty.
+pub fn pq_poll_raw(
+    mut pq: PriorityQueue,
+    mut prevs: [u32],
+    mut nexts: [u32],
+    prios: [i8],
+) -> u32 {
+    if pq.head == NO_NODE {
+        return NO_NODE
+    }
+    let nid: u32 = pq.head
+    let ni: u64 = nid.to_u64()
+    let next: u32 = nexts[ni]
+    if next == NO_NODE {
+        pq_clear(mut pq, mut prevs, mut nexts)
+    } else {
+        let p: i8 = prios[ni]
+        if p != prios[next.to_u64()] {
+            pq.tails[p.to_u64()] = NO_NODE
+        }
+        nexts[ni] = NO_NODE
+        prevs[next.to_u64()] = NO_NODE
+        pq.head = next
+        pq.size -= 1u32
+    }
+    nid
+}
+
+/// Header for the intrusive singly-linked FIFO queue of `WireId`s matching
+/// upstream `alternate.current.wire.SimpleQueue`.
+@derive(Copy, Eq)
+pub struct SimpleQueue {
+    /// First `WireId`, or `NO_WIRE`.
+    pub head: u32
+    /// Last `WireId`, or `NO_WIRE`.
+    pub tail: u32
+    /// Number of queued wires.
+    pub size: u32
+}
+
+/// Creates an empty `SimpleQueue`.
+pub fn sq_new() -> SimpleQueue {
+    SimpleQueue { head: NO_WIRE, tail: NO_WIRE, size: 0u32 }
+}
+
+/// Returns `true` when `sq` is empty.
+pub fn sq_is_empty(sq: SimpleQueue) -> bool {
+    sq.head == NO_WIRE
+}
+
+/// Appends `wi` to the tail of `sq`.
+pub fn sq_offer(mut sq: SimpleQueue, mut next_wire: [u32], wi: u32) {
+    next_wire[wi.to_u64()] = NO_WIRE
+    if sq.tail == NO_WIRE {
+        sq.head = wi
+        sq.tail = wi
+    } else {
+        next_wire[sq.tail.to_u64()] = wi
+        sq.tail = wi
+    }
+    sq.size += 1u32
+}
+
+/// Removes and returns the head `WireId` of `sq`, or `NO_WIRE` if empty.
+pub fn sq_poll(mut sq: SimpleQueue, mut next_wire: [u32]) -> u32 {
+    if sq.head == NO_WIRE {
+        return NO_WIRE
+    }
+    let wi: u32 = sq.head
+    let next: u32 = next_wire[wi.to_u64()]
+    if next == NO_WIRE {
+        sq.head = NO_WIRE
+        sq.tail = NO_WIRE
+    } else {
+        next_wire[wi.to_u64()] = NO_WIRE
+        sq.head = next
+    }
+    sq.size -= 1u32
+    wi
+}
+
+/// Clears `sq` and resets `next_wire` links on all queued wires.
+pub fn sq_clear(mut sq: SimpleQueue, mut next_wire: [u32]) {
+    let cur: u32 = sq.head
+    while cur != NO_WIRE {
+        let next: u32 = next_wire[cur.to_u64()]
+        next_wire[cur.to_u64()] = NO_WIRE
+        cur = next
+    }
+    sq.head = NO_WIRE
+    sq.tail = NO_WIRE
+    sq.size = 0u32
+}
+
+/// `UndoRec.kind`: restore a `WireNode`'s `(current_power, virtual_power, flow_in, flow_dir, cell.power)`.
+pub const UNDO_WIRE_STATE: u8 = 0u8
+/// `UndoRec.kind`: restore `neighbor_wire[id] = a`.
+pub const UNDO_NEIGHBOR_WIRE: u8 = 1u8
+/// `UndoRec.kind`: re-insert `id` into `PriorityQueue` between `a` (`prev`) and `b` (`next`), restoring `tails[prio] = c`.
+pub const UNDO_PQ_REMOVE: u8 = 2u8
+/// `UndoRec.kind`: remove `id` from `PriorityQueue` and restore `pq_priority[id] = s0`.
+pub const UNDO_PQ_INSERT: u8 = 3u8
+
+/// Compact rollback record written during speculative `wire_handler_pump_batch`.
+@derive(Copy, Eq)
+pub struct UndoRec {
+    /// One of `UNDO_*`.
+    pub kind: u8
+    /// Unsigned byte payload (`flow_in` for `UNDO_WIRE_STATE`).
+    pub u0: u8
+    /// Unsigned byte payload (`cell.power` for `UNDO_WIRE_STATE`).
+    pub u1: u8
+    /// Signed byte payload (`current_power` or `prio`).
+    pub s0: i8
+    /// Signed byte payload (`virtual_power`).
+    pub s1: i8
+    /// Signed byte payload (`flow_dir`).
+    pub s2: i8
+    /// Target `WireId` or `NodeId`.
+    pub id: u32
+    /// First `u32` payload (`old_neighbor_wire` or `old_prev`).
+    pub a: u32
+    /// Second `u32` payload (`old_next`).
+    pub b: u32
+    /// Third `u32` payload (`old_prio_tail`).
+    pub c: u32
+}
+
+/// `WireHandler` resume phase: poll the next node from `updates`.
+pub const RESUME_NONE: u8 = 0u8
+/// `WireHandler` resume phase: run `queue_neighbors(resume_wire)` then `update_neighbor_shapes`.
+pub const RESUME_QUEUE_NEIGHBORS: u8 = 1u8
+/// `WireHandler` resume phase: continue `update_neighbor_shapes(resume_wire)` from `resume_shape_idx`.
+pub const RESUME_SHAPES: u8 = 2u8
+
+/// Per-emitted-`WireOp` checkpoint metadata enabling exact rollback after any op index.
+@derive(Copy, Eq)
+pub struct OpMeta {
+    /// Length of `WireHandler.undo` immediately after this op was emitted.
+    pub undo_after: u32
+    /// `NodeId` of the wire being resumed after this op (or `NO_NODE`).
+    pub resume_wire: u32
+    /// One of `RESUME_*` when the op succeeded.
+    pub resume_phase: u8
+    /// Next index into `SHAPE_UPDATE_ORDER` (`0..=6`) when `resume_phase == RESUME_SHAPES`.
+    pub resume_shape_idx: u8
+    /// Prior `w_current_power` (restored when `SET_POWER` returns `false`).
+    pub prev_power: i8
+    /// Prior `cell.power` (restored when `SET_POWER` returns `false`).
+    pub prev_cell_power: u8
+}
+
+/// Explicit DFS frame for stack-safe `transmit_power` / `queue_wire`.
+@derive(Copy, Eq)
+pub struct TxFrame {
+    /// Active `WireId`.
+    pub wire_id: u32
+    /// Current index in `cardinal_neighbors(flow_dir)` (`0..=4`).
+    pub card_idx: u8
+    /// Current offset within that cardinal direction's connections (`0..=2`).
+    pub conn_off: u8
+    /// Snapshot of the wire's `i_flow_dir & 3` when transmission began.
+    pub flow_dir: u8
+}

@@ -1,0 +1,382 @@
+namespace alternatecurrent
+
+// Compact redstone cell snapshot, zero-allocation `CellCache`, and batched
+// `WireOp` / `WireEvent` protocol types (with exact 8-byte cell and 24-byte op
+// binary codecs matching the proposed `RWE1` batched host interface).
+
+/// `RedstoneCell.flags`: block is `minecraft:redstone_wire`.
+pub const CELL_WIRE: u8 = 1u8 << 0u8
+/// `RedstoneCell.flags`: `state.isAir()` is `true`.
+pub const CELL_AIR: u8 = 1u8 << 1u8
+/// `RedstoneCell.flags`: `state.isRedstoneConductor(level, pos)` is `true` (non-wire only).
+pub const CELL_CONDUCTOR: u8 = 1u8 << 2u8
+/// `RedstoneCell.flags`: `state.isSignalSource()` is `true` (non-wire only).
+pub const CELL_SIGNAL_SOURCE: u8 = 1u8 << 3u8
+/// `RedstoneCell.flags`: for wires, `state.canSurvive(level, pos)` is `true`.
+pub const CELL_CAN_SURVIVE: u8 = 1u8 << 4u8
+/// `RedstoneCell.flags`: position is inside `[min_y, max_y]` and world bounds.
+pub const CELL_IN_BOUNDS: u8 = 1u8 << 5u8
+/// `RedstoneCell.flags`: owning chunk is not currently loaded.
+pub const CELL_UNLOADED: u8 = 1u8 << 6u8
+
+/// Encoded byte length of one packed `RedstoneCell` in the `RWE1` wire format.
+pub const REDSTONE_CELL_WIRE_BYTES: u64 = 8u64
+/// Encoded byte length of one `WireOp` in the `RWE1` command stream.
+pub const WIRE_OP_WIRE_BYTES: u64 = 24u64
+
+/// `WireOp.kind`: fast wire power update (`LevelHelper.setWireState`).
+pub const WIRE_OP_SET_POWER: u8 = 1u8
+/// `WireOp.kind`: `Block.dropResources(state, level, pos)` + `setBlock(pos, AIR, UPDATE_CLIENTS)`.
+pub const WIRE_OP_BREAK_WIRE: u8 = 2u8
+/// `WireOp.kind`: `InstantNeighborUpdater.shapeUpdate(opp_dir, wire_state, pos, wire_pos, UPDATE_CLIENTS, 512)`.
+pub const WIRE_OP_SHAPE_UPDATE: u8 = 3u8
+/// `WireOp.kind`: `InstantNeighborUpdater.neighborChanged(pos, REDSTONE_WIRE, null)`.
+pub const WIRE_OP_NEIGHBOR_CHANGED: u8 = 4u8
+
+/// `WireOp.flags`: on `WIRE_OP_SET_POWER`, also run `updateIndirectNeighbourShapes` / `updateNeighbourShapes` (`wire.added`).
+pub const WIRE_OP_FLAG_ADDED: u8 = 1u8 << 0u8
+/// `WireOp.flags`: on `WIRE_OP_SET_POWER` / `WIRE_OP_BREAK_WIRE`, pause batch if the host write returned `false`.
+pub const WIRE_OP_FLAG_STOP_ON_NOOP: u8 = 1u8 << 1u8
+
+/// `WireEvent.kind`: `RedstoneWireBlock.onPlace` (at `updatePowerStrength`).
+pub const WIRE_EV_ADDED: u8 = 1u8
+/// `WireEvent.kind`: `RedstoneWireBlock.affectNeighborsAfterRemoval` (at `updatePowerStrength`).
+pub const WIRE_EV_REMOVED: u8 = 2u8
+/// `WireEvent.kind`: `RedstoneWireBlock.neighborChanged` (at `HEAD`).
+pub const WIRE_EV_UPDATED: u8 = 3u8
+
+/// Compact per-block redstone snapshot read by `WireHandler`.
+///
+/// `weak_packed` and `strong_packed` store six 4-bit nibbles indexed by `DIR_*` (`0..=5`),
+/// holding `state.getSignal(level, pos, dir)` and `state.getDirectSignal(level, pos, dir)`
+/// where `dir` points from the querying block into `pos` (matching upstream `WireHandler`).
+@derive(Copy, Eq)
+pub struct RedstoneCell {
+    /// Bitmask of `CELL_*` flags.
+    pub flags: u8
+    /// Wire `POWER` property (`0..=15`) when `CELL_WIRE` is set, else `0`.
+    pub power: u8
+    /// Six 4-bit weak signal strengths (`state.getSignal`) indexed by `DIR_*`.
+    pub weak_packed: u32
+    /// Six 4-bit strong signal strengths (`state.getDirectSignal`) indexed by `DIR_*`.
+    pub strong_packed: u32
+    /// Optional opaque block-state ID (used to preserve wire shape on `shapeUpdate`).
+    pub state_id: u32
+}
+
+/// One ordered world mutation or neighbor notification emitted by `WireHandler`.
+@derive(Copy, Eq)
+pub struct WireOp {
+    /// One of `WIRE_OP_*`.
+    pub kind: u8
+    /// Bitmask of `WIRE_OP_FLAG_*`.
+    pub flags: u8
+    /// New wire power (`0..=15`) for `SET_POWER`, or wire state power for `SHAPE_UPDATE`.
+    pub power: u8
+    /// Opposite direction (`DIR_*`, from target neighbor back to wire) for `SHAPE_UPDATE`, else `DIR_NONE`.
+    pub dir: u8
+    /// Target block position (wire pos for `SET_POWER`/`BREAK_WIRE`; neighbor pos for updates).
+    pub pos: BlockPos3
+    /// Originating wire position (equals `pos` for `SET_POWER`/`BREAK_WIRE`).
+    pub wire_pos: BlockPos3
+    /// Wire `BlockState` ID associated with this op (0 when host resolves from `wire_pos` + `power`).
+    pub wire_state_id: u32
+}
+
+/// Incoming wire trigger event from `RedstoneWireBlock`.
+@derive(Copy, Eq)
+pub struct WireEvent {
+    /// One of `WIRE_EV_*`.
+    pub kind: u8
+    /// Wire position.
+    pub pos: BlockPos3
+    /// Wire cell snapshot at the hook site (for `REMOVED`, the removed wire's prior state).
+    pub cell: RedstoneCell
+    /// Optional `neighborChanged` orientation (absent for `ADDED` and `REMOVED`).
+    pub orientation: WireOrientation
+}
+
+/// Returns an in-bounds air `RedstoneCell`.
+pub fn cell_air() -> RedstoneCell {
+    RedstoneCell {
+        flags: CELL_AIR | CELL_IN_BOUNDS,
+        power: 0u8,
+        weak_packed: 0u32,
+        strong_packed: 0u32,
+        state_id: 0u32,
+    }
+}
+
+/// Returns an out-of-bounds air `RedstoneCell`.
+pub fn cell_out_of_bounds() -> RedstoneCell {
+    RedstoneCell {
+        flags: CELL_AIR,
+        power: 0u8,
+        weak_packed: 0u32,
+        strong_packed: 0u32,
+        state_id: 0u32,
+    }
+}
+
+/// Returns a wire `RedstoneCell` with `power` clamped to `0..=15`.
+pub fn cell_wire(power: u8, can_survive: bool, state_id: u32) -> RedstoneCell {
+    let p: u8 = if power > 15u8 { 15u8 } else { power }
+    let fl: u8 = CELL_WIRE | CELL_IN_BOUNDS | (if can_survive { CELL_CAN_SURVIVE } else { 0u8 })
+    RedstoneCell {
+        flags: fl,
+        power: p,
+        weak_packed: 0u32,
+        strong_packed: 0u32,
+        state_id,
+    }
+}
+
+/// Packs six 4-bit signal values (indexed by `DIR_*`) into the low 24 bits of a `u32`.
+pub fn pack_signals(sigs: [u8; 6]) -> u32 {
+    let out: u32 = 0u32
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let v: u32 = (sigs[i] & 0x0Fu8).to_u32()
+        out = out | (v << (i * 4u64).to_u32())
+        i += 1u64
+    }
+    out
+}
+
+/// Extracts the weak signal (`0..=15`) for `i_dir` (`0..=5`) from `c`.
+pub fn cell_weak_signal(c: RedstoneCell, i_dir: u8) -> i8 {
+    if i_dir >= 6u8 {
+        return 0i8
+    }
+    ((c.weak_packed >> (i_dir.to_u32() * 4u32)) & 0x0Fu32).to_i8()
+}
+
+/// Extracts the strong (direct) signal (`0..=15`) for `i_dir` (`0..=5`) from `c`.
+pub fn cell_strong_signal(c: RedstoneCell, i_dir: u8) -> i8 {
+    if i_dir >= 6u8 {
+        return 0i8
+    }
+    ((c.strong_packed >> (i_dir.to_u32() * 4u32)) & 0x0Fu32).to_i8()
+}
+
+/// Returns `true` when `c` is a redstone wire block.
+pub fn cell_is_wire(c: RedstoneCell) -> bool {
+    (c.flags & CELL_WIRE) != 0u8
+}
+
+/// Returns `true` when `c` is air.
+pub fn cell_is_air(c: RedstoneCell) -> bool {
+    (c.flags & CELL_AIR) != 0u8
+}
+
+/// Returns `true` when `c` is a non-wire redstone conductor.
+pub fn cell_is_conductor(c: RedstoneCell) -> bool {
+    (c.flags & CELL_WIRE) == 0u8 && (c.flags & CELL_CONDUCTOR) != 0u8
+}
+
+/// Returns `true` when `c` is a non-wire redstone signal source.
+pub fn cell_is_signal_source(c: RedstoneCell) -> bool {
+    (c.flags & CELL_WIRE) == 0u8 && (c.flags & CELL_SIGNAL_SOURCE) != 0u8
+}
+
+/// Returns `true` when a wire cell satisfies `canSurvive`.
+pub fn cell_can_survive(c: RedstoneCell) -> bool {
+    (c.flags & CELL_CAN_SURVIVE) != 0u8
+}
+
+/// Encodes `c` (excluding `state_id`) into 8 little-endian bytes at `out[off..off+8]`.
+/// Returns `false` if `out` is too small.
+pub fn encode_cell_8b(c: RedstoneCell, mut out: [u8], off: u64) -> bool {
+    if off + REDSTONE_CELL_WIRE_BYTES > out.len() {
+        return false
+    }
+    out[off] = c.flags
+    out[off + 1u64] = c.power & 0x0Fu8
+    out[off + 2u64] = (c.weak_packed & 0xFFu32).to_u8()
+    out[off + 3u64] = ((c.weak_packed >> 8u32) & 0xFFu32).to_u8()
+    out[off + 4u64] = ((c.weak_packed >> 16u32) & 0xFFu32).to_u8()
+    out[off + 5u64] = (c.strong_packed & 0xFFu32).to_u8()
+    out[off + 6u64] = ((c.strong_packed >> 8u32) & 0xFFu32).to_u8()
+    out[off + 7u64] = ((c.strong_packed >> 16u32) & 0xFFu32).to_u8()
+    true
+}
+
+/// Decodes an 8-byte little-endian `RedstoneCell` from `src[off..off+8]`.
+pub fn decode_cell_8b(src: [u8], off: u64) -> Option<RedstoneCell> {
+    if off + REDSTONE_CELL_WIRE_BYTES > src.len() {
+        return .None
+    }
+    let weak: u32 = src[off + 2u64].to_u32()
+        | (src[off + 3u64].to_u32() << 8u32)
+        | (src[off + 4u64].to_u32() << 16u32)
+    let strong: u32 = src[off + 5u64].to_u32()
+        | (src[off + 6u64].to_u32() << 8u32)
+        | (src[off + 7u64].to_u32() << 16u32)
+    .Some(RedstoneCell {
+        flags: src[off],
+        power: src[off + 1u64] & 0x0Fu8,
+        weak_packed: weak,
+        strong_packed: strong,
+        state_id: 0u32,
+    })
+}
+
+/// Encodes `op` into 24 little-endian bytes at `out[off..off+24]`:
+/// `kind:u8, flags:u8, power:u8, dir:u8, wire_state_id:u32, pos64:u64, wire_pos64:u64`.
+pub fn encode_wire_op_24b(op: WireOp, mut out: [u8], off: u64) -> bool {
+    if off + WIRE_OP_WIRE_BYTES > out.len() {
+        return false
+    }
+    out[off] = op.kind
+    out[off + 1u64] = op.flags
+    out[off + 2u64] = op.power & 0x0Fu8
+    out[off + 3u64] = op.dir
+    let ok0: bool = prim.write_u32_le(mut out, off + 4u64, op.wire_state_id)
+    let ok1: bool = prim.write_u64_le(mut out, off + 8u64, pack_pos3(op.pos))
+    let ok2: bool = prim.write_u64_le(mut out, off + 16u64, pack_pos3(op.wire_pos))
+    ok0 && ok1 && ok2
+}
+
+/// Decodes a 24-byte little-endian `WireOp` from `src[off..off+24]`.
+/// Rejects unknown `kind` values and invalid `dir` values on `SHAPE_UPDATE`.
+pub fn decode_wire_op_24b(src: [u8], off: u64) -> Option<WireOp> {
+    if off + WIRE_OP_WIRE_BYTES > src.len() {
+        return .None
+    }
+    let kind: u8 = src[off]
+    if kind < WIRE_OP_SET_POWER || kind > WIRE_OP_NEIGHBOR_CHANGED {
+        return .None
+    }
+    let dir: u8 = src[off + 3u64]
+    if kind == WIRE_OP_SHAPE_UPDATE && dir >= 6u8 {
+        return .None
+    }
+    let .Some(sid) = prim.read_u32_le(src, off + 4u64) else { return .None }
+    let .Some(p64) = prim.read_u64_le(src, off + 8u64) else { return .None }
+    let .Some(wp64) = prim.read_u64_le(src, off + 16u64) else { return .None }
+    .Some(WireOp {
+        kind,
+        flags: src[off + 1u64],
+        power: src[off + 2u64] & 0x0Fu8,
+        dir,
+        wire_state_id: sid,
+        pos: unpack_pos(p64),
+        wire_pos: unpack_pos(wp64),
+    })
+}
+
+/// Reusable, zero-allocation (after warmup) sparse `BlockPos3 -> RedstoneCell` cache.
+/// Used both as the backing store for `SimWireWorld` and as the batched-probe cache
+/// for the future `RWE1` live host bridge.
+pub struct CellCache {
+    /// Position-to-slot index map.
+    priv index: PosMap
+    /// Flat cell storage; slots `0..len` are active in the current generation.
+    priv cells: Vec<RedstoneCell>
+    /// Number of active slots in `cells`.
+    priv len: u64
+    /// Inclusive minimum world Y (default `-64`).
+    pub min_y: i32
+    /// Inclusive maximum world Y (default `319`).
+    pub max_y: i32
+    /// When `true`, cache misses are counted in `miss_count` and appended to `misses`.
+    pub track_misses: bool
+    /// Total number of `cell_cache_get` calls that missed `index`.
+    pub miss_count: u64
+    /// Total number of `cell_cache_get` calls.
+    pub read_count: u64
+    /// Packed keys of missed positions when `track_misses` is `true`.
+    pub misses: Vec<u64>
+}
+
+/// Creates an empty `CellCache` with standard Overworld height bounds `[-64, 319]`.
+pub fn cell_cache_new(min_y: i32, max_y: i32) -> CellCache {
+    CellCache {
+        index: pos_map_new(),
+        cells: Vec.new<RedstoneCell>(),
+        len: 0u64,
+        min_y,
+        max_y,
+        track_misses: false,
+        miss_count: 0u64,
+        read_count: 0u64,
+        misses: Vec.new<u64>(),
+    }
+}
+
+/// Pre-allocates storage for at least `cap` cached cells.
+pub fn cell_cache_reserve(mut c: CellCache, cap: u64) {
+    pos_map_reserve(mut c.index, cap)
+    while c.cells.len() < cap {
+        c.cells.push(cell_air())
+    }
+}
+
+/// Clears all cached cells in O(1) while preserving allocated capacity.
+pub fn cell_cache_clear(mut c: CellCache) {
+    pos_map_clear(mut c.index)
+    c.len = 0u64
+    c.miss_count = 0u64
+    c.read_count = 0u64
+    c.misses.clear()
+}
+
+/// Inserts or updates the cached cell at `pos`.
+pub fn cell_cache_set(mut c: CellCache, pos: BlockPos3, cell: RedstoneCell) {
+    let key: u64 = pack_pos3(pos)
+    let existing: u32 = pos_map_get(c.index, key)
+    if existing != POS_MAP_NONE {
+        c.cells[existing.to_u64()] = cell
+        return
+    }
+    let slot: u64 = c.len
+    if slot < c.cells.len() {
+        c.cells[slot] = cell
+    } else {
+        c.cells.push(cell)
+    }
+    c.len = slot + 1u64
+    let _prev: u32 = pos_map_insert(mut c.index, key, slot.to_u32())
+}
+
+/// Removes `pos` from the cache if present.
+pub fn cell_cache_remove(mut c: CellCache, pos: BlockPos3) {
+    let _prev: u32 = pos_map_remove(mut c.index, pack_pos3(pos))
+}
+
+/// Returns `true` if `pos` is explicitly present in `c`.
+pub fn cell_cache_contains(c: CellCache, pos: BlockPos3) -> bool {
+    pos_map_get(c.index, pack_pos3(pos)) != POS_MAP_NONE
+}
+
+/// Reads the cell at `pos`, returning `cell_out_of_bounds()` outside `[min_y, max_y]`
+/// and `cell_air()` on an in-bounds miss (recording the miss when `track_misses` is set).
+pub fn cell_cache_get(mut c: CellCache, pos: BlockPos3) -> RedstoneCell {
+    c.read_count += 1u64
+    if pos.y < c.min_y || pos.y > c.max_y {
+        return cell_out_of_bounds()
+    }
+    let key: u64 = pack_pos3(pos)
+    let slot: u32 = pos_map_get(c.index, key)
+    if slot != POS_MAP_NONE {
+        return c.cells[slot.to_u64()]
+    }
+    if c.track_misses {
+        c.miss_count += 1u64
+        c.misses.push(key)
+    }
+    cell_air()
+}
+
+/// Reads the cell at `pos` without mutating read/miss counters.
+pub fn cell_cache_peek(c: CellCache, pos: BlockPos3) -> RedstoneCell {
+    if pos.y < c.min_y || pos.y > c.max_y {
+        return cell_out_of_bounds()
+    }
+    let slot: u32 = pos_map_get(c.index, pack_pos3(pos))
+    if slot != POS_MAP_NONE {
+        c.cells[slot.to_u64()]
+    } else {
+        cell_air()
+    }
+}

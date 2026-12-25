@@ -1,0 +1,1441 @@
+namespace alternatecurrent
+
+// Clean-room, zero-allocation (after warmup) SoA/arena-backed port of
+// `alternate.current.wire.WireHandler` (including `Node`, `WireNode`, and
+// `WireConnectionManager` semantics) from SpaceWalkerRS/alternate-current 1.9.0.
+//
+// Execution is structured as a deterministic, interruptible `WireOp` batch pump:
+// 1. Call `wire_handler_on_added` / `wire_handler_on_removed` / `wire_handler_on_updated`
+//    (or `wire_handler_dispatch_event`).
+// 2. While `wire_handler_is_updating(h)`:
+//    a. Call `wire_handler_pump_batch(mut h, mut cells, order, max_ops, mut ops)`.
+//    b. Apply `ops[0..ops.len())` in exact order against the world.
+//    c. If `ops[i]` triggers a nested wire event (or `SET_POWER`/`BREAK_WIRE` returns `false`),
+//       call `wire_handler_rollback_after_op(mut h, i, set_ok)`, dispatch the nested event(s)
+//       with `is_nested = true`, discard `ops[i+1..]`, and repeat from (a).
+//    d. Otherwise, once all `ops` succeed, call `wire_handler_commit_batch(mut h)`.
+//       (When `res.has_more == false`, a host may even omit the trailing `commit_batch` call;
+//       the next top-level `is_nested = false` event commits it lazily in O(1).)
+// 3. On any unexpected host error/trap, call `wire_handler_abort(mut h)` so `updating`
+//    never stays latched `true`.
+
+/// Result returned by `wire_handler_pump_batch`.
+@derive(Copy, Eq)
+pub struct PumpResult {
+    /// Number of `WireOp`s appended to `out_ops`.
+    pub op_count: u64
+    /// `true` if more work remains after this batch finishes.
+    pub has_more: bool
+}
+
+/// Cumulative diagnostic counters recorded by a `WireHandler`.
+@derive(Copy, Eq)
+pub struct WireHandlerStats {
+    /// Total `on_added` + `on_removed` + `on_updated` calls.
+    pub events_total: u64
+    /// Total nested (re-entrant) wire events merged while `updating == true`.
+    pub reentries: u64
+    /// Total wires enqueued into the BFS `search` queue.
+    pub wires_searched: u64
+    /// Total `WIRE_OP_SET_POWER` ops emitted.
+    pub set_power_ops: u64
+    /// Total `WIRE_OP_BREAK_WIRE` ops emitted.
+    pub break_wire_ops: u64
+    /// Total `WIRE_OP_SHAPE_UPDATE` ops emitted.
+    pub shape_update_ops: u64
+    /// Total `WIRE_OP_NEIGHBOR_CHANGED` ops emitted.
+    pub neighbor_changed_ops: u64
+    /// Total speculative batch rollbacks executed.
+    pub rollbacks: u64
+    /// Peak active `Node` count across all updates.
+    pub peak_nodes: u64
+    /// Peak active `WireNode` count across all updates.
+    pub peak_wires: u64
+}
+
+/// Per-dimension zero-allocation SoA redstone wire network solver.
+pub struct WireHandler {
+    /// Packed `BlockPos3 -> NodeId` lookup table for the active update snapshot.
+    priv nodes: PosMap
+
+    // --- Node SoA (0..node_len active; backing Vecs retain capacity) ---
+    priv node_len: u64
+    priv n_pos: Vec<BlockPos3>
+    priv n_cell: Vec<RedstoneCell>
+    priv n_flags: Vec<u8>
+    priv n_neighbors: Vec<[u32; 6]>
+    priv n_pq_prev: Vec<u32>
+    priv n_pq_next: Vec<u32>
+    priv n_pq_prio: Vec<i8>
+    priv n_neighbor_wire: Vec<u32>
+    priv n_wire_idx: Vec<u32>
+
+    // --- WireNode SoA (0..wire_len active; backing Vecs retain capacity) ---
+    priv wire_len: u64
+    priv w_node: Vec<u32>
+    priv w_current_power: Vec<i8>
+    priv w_virtual_power: Vec<i8>
+    priv w_external_power: Vec<i8>
+    priv w_flow_in: Vec<u8>
+    priv w_flow_dir: Vec<i8>
+    priv w_flags: Vec<u8>
+    priv w_next_wire: Vec<u32>
+    priv w_conns: Vec<WireConnectionManager>
+
+    // --- Queues & iterative transmit stack ---
+    priv search: SimpleQueue
+    priv updates: PriorityQueue
+    priv tx_stack: Vec<TxFrame>
+
+    // --- Batch pump & speculative rollback state ---
+    priv updating: bool
+    priv batch_active: bool
+    priv recording_undo: bool
+    priv resume_wire: u32
+    priv resume_phase: u8
+    priv resume_shape_idx: u8
+    priv undo: Vec<UndoRec>
+    priv op_meta: Vec<OpMeta>
+
+    /// Cumulative diagnostic counters (never allocated).
+    pub stats: WireHandlerStats
+}
+
+/// Returns zeroed `WireHandlerStats`.
+pub fn wire_handler_stats_zero() -> WireHandlerStats {
+    WireHandlerStats {
+        events_total: 0u64,
+        reentries: 0u64,
+        wires_searched: 0u64,
+        set_power_ops: 0u64,
+        break_wire_ops: 0u64,
+        shape_update_ops: 0u64,
+        neighbor_changed_ops: 0u64,
+        rollbacks: 0u64,
+        peak_nodes: 0u64,
+        peak_wires: 0u64,
+    }
+}
+
+/// Creates a new `WireHandler` with a small initial 16-node cache (matching upstream).
+pub fn wire_handler_new() -> WireHandler {
+    let h: WireHandler = WireHandler {
+        nodes: pos_map_new(),
+        node_len: 0u64,
+        n_pos: Vec.new<BlockPos3>(),
+        n_cell: Vec.new<RedstoneCell>(),
+        n_flags: Vec.new<u8>(),
+        n_neighbors: Vec.new<[u32; 6]>(),
+        n_pq_prev: Vec.new<u32>(),
+        n_pq_next: Vec.new<u32>(),
+        n_pq_prio: Vec.new<i8>(),
+        n_neighbor_wire: Vec.new<u32>(),
+        n_wire_idx: Vec.new<u32>(),
+        wire_len: 0u64,
+        w_node: Vec.new<u32>(),
+        w_current_power: Vec.new<i8>(),
+        w_virtual_power: Vec.new<i8>(),
+        w_external_power: Vec.new<i8>(),
+        w_flow_in: Vec.new<u8>(),
+        w_flow_dir: Vec.new<i8>(),
+        w_flags: Vec.new<u8>(),
+        w_next_wire: Vec.new<u32>(),
+        w_conns: Vec.new<WireConnectionManager>(),
+        search: sq_new(),
+        updates: pq_new(),
+        tx_stack: Vec.new<TxFrame>(),
+        updating: false,
+        batch_active: false,
+        recording_undo: false,
+        resume_wire: NO_NODE,
+        resume_phase: RESUME_NONE,
+        resume_shape_idx: 0u8,
+        undo: Vec.new<UndoRec>(),
+        op_meta: Vec.new<OpMeta>(),
+        stats: wire_handler_stats_zero(),
+    }
+    wire_handler_reserve(mut h, 16u64, 8u64, 32u64)
+    h
+}
+
+/// Pre-allocates SoA, hash map, DFS stack, and undo-journal capacity so steady-state
+/// updates within `(node_cap, wire_cap, op_cap)` perform zero heap allocations.
+pub fn wire_handler_reserve(mut h: WireHandler, node_cap: u64, wire_cap: u64, op_cap: u64) {
+    pos_map_reserve(mut h.nodes, node_cap)
+    let no_nb: [u32; 6] = [NO_NODE, NO_NODE, NO_NODE, NO_NODE, NO_NODE, NO_NODE]
+    let air: RedstoneCell = cell_air()
+    let zpos: BlockPos3 = pos3(0i32, 0i32, 0i32)
+    while h.n_pos.len() < node_cap {
+        h.n_pos.push(zpos)
+        h.n_cell.push(air)
+        h.n_flags.push(0u8)
+        h.n_neighbors.push(no_nb)
+        h.n_pq_prev.push(NO_NODE)
+        h.n_pq_next.push(NO_NODE)
+        h.n_pq_prio.push(0i8)
+        h.n_neighbor_wire.push(NO_NODE)
+        h.n_wire_idx.push(NO_WIRE)
+    }
+    let empty_cm: WireConnectionManager = wire_conns_empty()
+    while h.w_node.len() < wire_cap {
+        h.w_node.push(NO_NODE)
+        h.w_current_power.push(0i8)
+        h.w_virtual_power.push(0i8)
+        h.w_external_power.push(POWER_UNSET)
+        h.w_flow_in.push(0u8)
+        h.w_flow_dir.push(0i8)
+        h.w_flags.push(0u8)
+        h.w_next_wire.push(NO_WIRE)
+        h.w_conns.push(empty_cm)
+    }
+    if h.tx_stack.is_empty() && wire_cap > 0u64 {
+        let tx_cap: u64 = if wire_cap < 32u64 { 32u64 } else { wire_cap }
+        if h.tx_stack.len() == 0u64 {
+            let dummy_tx: TxFrame = TxFrame { wire_id: NO_WIRE, card_idx: 0u8, conn_off: 0u8, flow_dir: 0u8 }
+            let i: u64 = 0u64
+            while i < tx_cap {
+                h.tx_stack.push(dummy_tx)
+                i += 1u64
+            }
+            h.tx_stack.clear()
+        }
+    }
+    if h.op_meta.is_empty() && op_cap > 0u64 {
+        let dm: OpMeta = OpMeta {
+            undo_after: 0u32,
+            resume_wire: NO_NODE,
+            resume_phase: RESUME_NONE,
+            resume_shape_idx: 0u8,
+            prev_power: 0i8,
+            prev_cell_power: 0u8,
+        }
+        let i: u64 = 0u64
+        while i < op_cap {
+            h.op_meta.push(dm)
+            i += 1u64
+        }
+        h.op_meta.clear()
+    }
+    if h.undo.is_empty() && op_cap > 0u64 {
+        // Reserve generous headroom for PQ inserts/removes + wire state + neighbor_wire writes.
+        let undo_cap: u64 = op_cap * 4u64 + wire_cap * 48u64
+        let du: UndoRec = UndoRec {
+            kind: 0u8, u0: 0u8, u1: 0u8, s0: 0i8, s1: 0i8, s2: 0i8,
+            id: 0u32, a: 0u32, b: 0u32, c: 0u32,
+        }
+        let i: u64 = 0u64
+        while i < undo_cap {
+            h.undo.push(du)
+            i += 1u64
+        }
+        h.undo.clear()
+    }
+}
+
+/// Returns `true` while `h` is actively draining an update queue.
+pub fn wire_handler_is_updating(h: WireHandler) -> bool {
+    h.updating
+}
+
+/// Returns `true` while a speculative batch from `wire_handler_pump_batch` awaits commit or rollback.
+pub fn wire_handler_has_active_batch(h: WireHandler) -> bool {
+    h.batch_active
+}
+
+/// Returns the number of nodes currently allocated in the active update snapshot.
+pub fn wire_handler_active_nodes(h: WireHandler) -> u64 {
+    h.node_len
+}
+
+/// Returns the number of wire nodes currently allocated in the active update snapshot.
+pub fn wire_handler_active_wires(h: WireHandler) -> u64 {
+    h.wire_len
+}
+
+/// Returns the number of nodes currently queued in `updates`.
+pub fn wire_handler_pending_updates(h: WireHandler) -> u32 {
+    h.updates.size
+}
+
+/// Aborts any in-progress update and resets all pools while retaining allocated capacity.
+/// Matches upstream's `catch (Throwable t) { updating = false; throw t; }` safety reset.
+pub fn wire_handler_abort(mut h: WireHandler) {
+    h.updating = false
+    h.batch_active = false
+    h.recording_undo = false
+    h.resume_wire = NO_NODE
+    h.resume_phase = RESUME_NONE
+    h.resume_shape_idx = 0u8
+    h.undo.clear()
+    h.op_meta.clear()
+    h.tx_stack.clear()
+    reset_pools(mut h)
+}
+
+priv fn reset_pools(mut h: WireHandler) {
+    pos_map_clear(mut h.nodes)
+    h.search = sq_new()
+    h.updates = pq_new()
+    h.node_len = 0u64
+    h.wire_len = 0u64
+}
+
+// ---------------------------------------------------------------------------
+// Undo-aware PriorityQueue & WireNode mutation helpers
+// ---------------------------------------------------------------------------
+
+priv fn record_undo_wire(mut h: WireHandler, wi: u32) {
+    if !h.recording_undo {
+        return
+    }
+    let w: u64 = wi.to_u64()
+    let nid: u64 = h.w_node[w].to_u64()
+    h.undo.push(UndoRec {
+        kind: UNDO_WIRE_STATE,
+        u0: h.w_flow_in[w],
+        u1: h.n_cell[nid].power,
+        s0: h.w_current_power[w],
+        s1: h.w_virtual_power[w],
+        s2: h.w_flow_dir[w],
+        id: wi,
+        a: 0u32,
+        b: 0u32,
+        c: 0u32,
+    })
+}
+
+priv fn record_undo_neighbor_wire(mut h: WireHandler, nid: u32, old_nw: u32) {
+    if !h.recording_undo {
+        return
+    }
+    h.undo.push(UndoRec {
+        kind: UNDO_NEIGHBOR_WIRE,
+        u0: 0u8, u1: 0u8, s0: 0i8, s1: 0i8, s2: 0i8,
+        id: nid,
+        a: old_nw,
+        b: 0u32,
+        c: 0u32,
+    })
+}
+
+priv fn node_priority(h: WireHandler, nid: u32) -> i8 {
+    let ni: u64 = nid.to_u64()
+    if (h.n_flags[ni] & NF_WIRE) != 0u8 {
+        let wi: u64 = h.n_wire_idx[ni].to_u64()
+        clamp_power(h.w_virtual_power[wi])
+    } else {
+        let nw: u32 = h.n_neighbor_wire[ni]
+        if nw == NO_NODE { 0i8 } else { h.n_pq_prio[nw.to_u64()] }
+    }
+}
+
+priv fn wh_pq_offer(mut h: WireHandler, nid: u32) {
+    let p: i8 = clamp_power(node_priority(h, nid))
+    let ni: u64 = nid.to_u64()
+    let in_q: bool = nid == h.updates.head || h.n_pq_prev[ni] != NO_NODE
+    if in_q {
+        let old_p: i8 = h.n_pq_prio[ni]
+        if old_p == p {
+            return
+        }
+        if h.recording_undo {
+            h.undo.push(UndoRec {
+                kind: UNDO_PQ_REMOVE,
+                u0: 0u8, u1: 0u8, s0: old_p, s1: 0i8, s2: 0i8,
+                id: nid,
+                a: h.n_pq_prev[ni],
+                b: h.n_pq_next[ni],
+                c: h.updates.tails[old_p.to_u64()],
+            })
+        }
+        pq_remove_raw(mut h.updates, mut h.n_pq_prev.view_of_mut(), mut h.n_pq_next.view_of_mut(), h.n_pq_prio.view_of(), nid)
+    }
+    let prev_prio: i8 = h.n_pq_prio[ni]
+    pq_insert_raw(mut h.updates, mut h.n_pq_prev.view_of_mut(), mut h.n_pq_next.view_of_mut(), mut h.n_pq_prio.view_of_mut(), nid, p)
+    if h.recording_undo {
+        h.undo.push(UndoRec {
+            kind: UNDO_PQ_INSERT,
+            u0: 0u8, u1: 0u8, s0: prev_prio, s1: 0i8, s2: 0i8,
+            id: nid,
+            a: 0u32, b: 0u32, c: 0u32,
+        })
+    }
+}
+
+priv fn wh_pq_poll(mut h: WireHandler) -> u32 {
+    let nid: u32 = h.updates.head
+    if nid == NO_NODE {
+        return NO_NODE
+    }
+    if h.recording_undo {
+        let ni: u64 = nid.to_u64()
+        let old_p: i8 = h.n_pq_prio[ni]
+        h.undo.push(UndoRec {
+            kind: UNDO_PQ_REMOVE,
+            u0: 0u8, u1: 0u8, s0: old_p, s1: 0i8, s2: 0i8,
+            id: nid,
+            a: h.n_pq_prev[ni],
+            b: h.n_pq_next[ni],
+            c: h.updates.tails[old_p.to_u64()],
+        })
+    }
+    pq_poll_raw(mut h.updates, mut h.n_pq_prev.view_of_mut(), mut h.n_pq_next.view_of_mut(), h.n_pq_prio.view_of())
+}
+
+// ---------------------------------------------------------------------------
+// Node & WireNode arena allocation, caching, and invalidation
+// ---------------------------------------------------------------------------
+
+priv fn non_wire_flags(cell: RedstoneCell) -> u8 {
+    let fl: u8 = 0u8
+    if cell_is_conductor(cell) {
+        fl = fl | NF_CONDUCTOR
+    }
+    if cell_is_signal_source(cell) {
+        fl = fl | NF_SOURCE
+    }
+    if cell_is_air(cell) {
+        fl = fl | NF_AIR
+    }
+    fl
+}
+
+priv fn alloc_node_slot(mut h: WireHandler, pos: BlockPos3, cell: RedstoneCell, flags: u8, wi: u32, prio: i8) -> u32 {
+    let no_nb: [u32; 6] = [NO_NODE, NO_NODE, NO_NODE, NO_NODE, NO_NODE, NO_NODE]
+    let idx: u64 = h.node_len
+    if idx < h.n_pos.len() {
+        h.n_pos[idx] = pos
+        h.n_cell[idx] = cell
+        h.n_flags[idx] = flags
+        h.n_neighbors[idx] = no_nb
+        h.n_pq_prev[idx] = NO_NODE
+        h.n_pq_next[idx] = NO_NODE
+        h.n_pq_prio[idx] = prio
+        h.n_neighbor_wire[idx] = NO_NODE
+        h.n_wire_idx[idx] = wi
+    } else {
+        h.n_pos.push(pos)
+        h.n_cell.push(cell)
+        h.n_flags.push(flags)
+        h.n_neighbors.push(no_nb)
+        h.n_pq_prev.push(NO_NODE)
+        h.n_pq_next.push(NO_NODE)
+        h.n_pq_prio.push(prio)
+        h.n_neighbor_wire.push(NO_NODE)
+        h.n_wire_idx.push(wi)
+    }
+    h.node_len = idx + 1u64
+    if h.node_len > h.stats.peak_nodes {
+        h.stats.peak_nodes = h.node_len
+    }
+    idx.to_u32()
+}
+
+priv fn alloc_wire_node(mut h: WireHandler, pos: BlockPos3, cell: RedstoneCell) -> u32 {
+    let p: i8 = clamp_power((cell.power & 0x0Fu8).to_i8())
+    let wi_u64: u64 = h.wire_len
+    let wi: u32 = wi_u64.to_u32()
+    // Note: WireNode never sets NF_CONDUCTOR or NF_SOURCE (matching upstream WireNode).
+    let nid: u32 = alloc_node_slot(mut h, pos, cell, NF_WIRE, wi, p)
+    if wi_u64 < h.w_node.len() {
+        h.w_node[wi_u64] = nid
+        h.w_current_power[wi_u64] = p
+        h.w_virtual_power[wi_u64] = p
+        h.w_external_power[wi_u64] = 0i8
+        h.w_flow_in[wi_u64] = 0u8
+        h.w_flow_dir[wi_u64] = 0i8
+        h.w_flags[wi_u64] = 0u8
+        h.w_next_wire[wi_u64] = NO_WIRE
+        wire_conns_clear(mut h.w_conns[wi_u64])
+    } else {
+        h.w_node.push(nid)
+        h.w_current_power.push(p)
+        h.w_virtual_power.push(p)
+        h.w_external_power.push(0i8)
+        h.w_flow_in.push(0u8)
+        h.w_flow_dir.push(0i8)
+        h.w_flags.push(0u8)
+        h.w_next_wire.push(NO_WIRE)
+        h.w_conns.push(wire_conns_empty())
+    }
+    h.wire_len = wi_u64 + 1u64
+    if h.wire_len > h.stats.peak_wires {
+        h.stats.peak_wires = h.wire_len
+    }
+    nid
+}
+
+priv fn get_next_node(mut h: WireHandler, pos: BlockPos3, cell: RedstoneCell) -> u32 {
+    if cell_is_wire(cell) {
+        alloc_wire_node(mut h, pos, cell)
+    } else {
+        alloc_node_slot(mut h, pos, cell, non_wire_flags(cell), NO_WIRE, 0i8)
+    }
+}
+
+priv fn revalidate_node(mut h: WireHandler, mut cells: CellCache, nid: u32) -> u32 {
+    let ni: u64 = nid.to_u64()
+    if (h.n_flags[ni] & NF_INVALID) == 0u8 {
+        return nid
+    }
+    let pos: BlockPos3 = h.n_pos[ni]
+    let fresh: RedstoneCell = cell_cache_get(mut cells, pos)
+    let was_wire: bool = (h.n_flags[ni] & NF_WIRE) != 0u8
+    let is_wire: bool = cell_is_wire(fresh)
+    if was_wire != is_wire {
+        return get_next_node(mut h, pos, fresh)
+    }
+    h.n_flags[ni] = h.n_flags[ni] & (~NF_INVALID)
+    if is_wire {
+        // Refresh `CELL_CAN_SURVIVE` and `state_id` from the live snapshot while
+        // preserving `current_power` / `virtual_power` / `added` / `removed` / `should_break`.
+        let cur: RedstoneCell = h.n_cell[ni]
+        let survive_bit: u8 = fresh.flags & CELL_CAN_SURVIVE
+        cur.flags = (cur.flags & (~CELL_CAN_SURVIVE)) | survive_bit
+        cur.state_id = fresh.state_id
+        h.n_cell[ni] = cur
+        let wi: u64 = h.n_wire_idx[ni].to_u64()
+        h.w_flags[wi] = h.w_flags[wi] & (~(WF_ROOT | WF_DISCOVERED | WF_SEARCHED))
+    } else {
+        // Matches `node.set(pos, state, false)`: preserves cached neighbor links.
+        h.n_cell[ni] = fresh
+        h.n_flags[ni] = non_wire_flags(fresh)
+    }
+    nid
+}
+
+priv fn get_or_add_node(mut h: WireHandler, mut cells: CellCache, pos: BlockPos3, hint: Option<RedstoneCell>) -> u32 {
+    let key: u64 = pack_pos3(pos)
+    let existing: u32 = pos_map_get(h.nodes, key)
+    if existing == POS_MAP_NONE {
+        let cell: RedstoneCell = match hint {
+            .Some(c) => c,
+            .None => cell_cache_get(mut cells, pos),
+        }
+        let nid: u32 = get_next_node(mut h, pos, cell)
+        let _prev: u32 = pos_map_insert(mut h.nodes, key, nid)
+        return nid
+    }
+    if (h.n_flags[existing.to_u64()] & NF_INVALID) != 0u8 {
+        let rev: u32 = revalidate_node(mut h, mut cells, existing)
+        if rev != existing {
+            let _prev: u32 = pos_map_insert(mut h.nodes, key, rev)
+        }
+        return rev
+    }
+    existing
+}
+
+priv fn get_neighbor(mut h: WireHandler, mut cells: CellCache, nid: u32, i_dir: u8) -> u32 {
+    let ni: u64 = nid.to_u64()
+    let d: u64 = i_dir.to_u64()
+    let nb: u32 = h.n_neighbors[ni][d]
+    if nb == NO_NODE || (h.n_flags[nb.to_u64()] & NF_INVALID) != 0u8 {
+        let npos: BlockPos3 = pos_offset(h.n_pos[ni], i_dir)
+        let old_nb: u32 = nb
+        nb = get_or_add_node(mut h, mut cells, npos, .None)
+        if nb != old_nb {
+            let i_opp: u64 = dir_opposite(i_dir).to_u64()
+            h.n_neighbors[ni][d] = nb
+            h.n_neighbors[nb.to_u64()][i_opp] = nid
+        }
+    }
+    nb
+}
+
+priv fn invalidate_all(mut h: WireHandler) {
+    if h.updating && !pos_map_is_empty(h.nodes) {
+        let i: u64 = 0u64
+        while i < h.node_len {
+            h.n_flags[i] = h.n_flags[i] | NF_INVALID
+            i += 1u64
+        }
+    }
+}
+
+priv fn prepare_entry(mut h: WireHandler, is_nested: bool) {
+    if !is_nested {
+        if h.batch_active {
+            let _done: bool = wire_handler_commit_batch(mut h)
+        }
+        if h.updating {
+            // Defensive recovery if a prior top-level pump terminated without calling abort.
+            wire_handler_abort(mut h)
+        }
+    } else if h.updating {
+        h.stats.reentries += 1u64
+    }
+    h.stats.events_total += 1u64
+}
+
+// ---------------------------------------------------------------------------
+// Public entry points (`onWireUpdated`, `onWireAdded`, `onWireRemoved`)
+// ---------------------------------------------------------------------------
+
+/// Handles `RedstoneWireBlock.neighborChanged` at `pos`.
+/// Returns `true` if handled (caller must cancel vanilla `neighborChanged` to avoid
+/// redundant updates and dust duplication bugs), or `false` if `pos` is not a wire.
+pub fn wire_handler_on_updated(
+    mut h: WireHandler,
+    mut cells: CellCache,
+    order: UpdateOrder,
+    pos: BlockPos3,
+    state_cell: RedstoneCell,
+    orientation: WireOrientation,
+    is_nested: bool,
+) -> bool {
+    prepare_entry(mut h, is_nested)
+    let nid: u32 = get_or_add_node(mut h, mut cells, pos, .Some(state_cell))
+    if h.updating && (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 && cell_is_wire(state_cell) {
+        // Revalidate if a wire was placed over a previously cached non-wire node mid-update.
+        h.n_flags[nid.to_u64()] = h.n_flags[nid.to_u64()] | NF_INVALID
+        nid = get_or_add_node(mut h, mut cells, pos, .Some(state_cell))
+    }
+    if (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 {
+        if !h.updating {
+            reset_pools(mut h)
+        }
+        return false
+    }
+    invalidate_all(mut h)
+    let _rev: u32 = revalidate_node(mut h, mut cells, nid)
+    find_roots(mut h, mut cells, order, nid, orientation)
+    try_update(mut h, mut cells, order)
+    true
+}
+
+/// Handles `RedstoneWireBlock.onPlace` (at `updatePowerStrength`) at `pos`.
+pub fn wire_handler_on_added(
+    mut h: WireHandler,
+    mut cells: CellCache,
+    order: UpdateOrder,
+    pos: BlockPos3,
+    state_cell: RedstoneCell,
+    is_nested: bool,
+) {
+    prepare_entry(mut h, is_nested)
+    let nid: u32 = get_or_add_node(mut h, mut cells, pos, .Some(state_cell))
+    if h.updating && (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 && cell_is_wire(state_cell) {
+        // Revalidate if a wire was placed over a previously cached non-wire node mid-update.
+        h.n_flags[nid.to_u64()] = h.n_flags[nid.to_u64()] | NF_INVALID
+        nid = get_or_add_node(mut h, mut cells, pos, .Some(state_cell))
+    }
+    if (h.n_flags[nid.to_u64()] & NF_WIRE) == 0u8 {
+        if !h.updating {
+            reset_pools(mut h)
+        }
+        return
+    }
+    let wi: u64 = h.n_wire_idx[nid.to_u64()].to_u64()
+    h.w_flags[wi] = h.w_flags[wi] | WF_ADDED
+    invalidate_all(mut h)
+    let _rev: u32 = revalidate_node(mut h, mut cells, nid)
+    find_root(mut h, mut cells, nid, FLOW_NONE)
+    try_update(mut h, mut cells, order)
+}
+
+/// Handles `RedstoneWireBlock.affectNeighborsAfterRemoval` (at `updatePowerStrength`) at `pos`.
+/// `removed_cell` carries the removed wire's prior `POWER` and `state_id`.
+pub fn wire_handler_on_removed(
+    mut h: WireHandler,
+    mut cells: CellCache,
+    order: UpdateOrder,
+    pos: BlockPos3,
+    removed_cell: RedstoneCell,
+    is_nested: bool,
+) {
+    prepare_entry(mut h, is_nested)
+    let existing: u32 = pos_map_remove(mut h.nodes, pack_pos3(pos))
+    let nid: u32 = if existing == POS_MAP_NONE || (h.n_flags[existing.to_u64()] & NF_WIRE) == 0u8 {
+        let wc: RedstoneCell = if cell_is_wire(removed_cell) {
+            removed_cell
+        } else {
+            cell_wire(removed_cell.power, false, removed_cell.state_id)
+        }
+        alloc_wire_node(mut h, pos, wc)
+    } else {
+        existing
+    }
+    let ni: u64 = nid.to_u64()
+    let wi: u64 = h.n_wire_idx[ni].to_u64()
+    h.n_flags[ni] = h.n_flags[ni] | NF_INVALID
+    h.w_flags[wi] = h.w_flags[wi] | WF_REMOVED
+
+    // If this removal came from our own ongoing `shouldBreak`, exit early.
+    if h.updating && (h.w_flags[wi] & WF_SHOULD_BREAK) != 0u8 {
+        return
+    }
+
+    invalidate_all(mut h)
+    let _rev: u32 = revalidate_node(mut h, mut cells, nid)
+    find_root(mut h, mut cells, nid, FLOW_NONE)
+    try_update(mut h, mut cells, order)
+}
+
+/// Dispatches a typed `WireEvent`. Returns `true` when handled.
+pub fn wire_handler_dispatch_event(
+    mut h: WireHandler,
+    mut cells: CellCache,
+    order: UpdateOrder,
+    ev: WireEvent,
+    is_nested: bool,
+) -> bool {
+    if ev.kind == WIRE_EV_ADDED {
+        wire_handler_on_added(mut h, mut cells, order, ev.pos, ev.cell, is_nested)
+        true
+    } else if ev.kind == WIRE_EV_REMOVED {
+        wire_handler_on_removed(mut h, mut cells, order, ev.pos, ev.cell, is_nested)
+        true
+    } else if ev.kind == WIRE_EV_UPDATED {
+        wire_handler_on_updated(mut h, mut cells, order, ev.pos, ev.cell, ev.orientation, is_nested)
+    } else {
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Root discovery, connection building, and power calculation
+// ---------------------------------------------------------------------------
+
+priv fn find_roots(
+    mut h: WireHandler,
+    mut cells: CellCache,
+    order: UpdateOrder,
+    wire_nid: u32,
+    orientation: WireOrientation,
+) {
+    let bias: i8 = orientation_bias_dir(orientation)
+    find_root(mut h, mut cells, wire_nid, bias)
+
+    let wi: u64 = h.n_wire_idx[wire_nid.to_u64()].to_u64()
+    if (h.w_flags[wi] & WF_SEARCHED) == 0u8 {
+        return
+    }
+
+    if !orientation_is_present(orientation) {
+        let fd: u8 = (h.w_flow_dir[wi] & 3i8).to_u8()
+        let dirs: [u8; 6] = direct_neighbors(order, fd)
+        let i: u64 = 0u64
+        while i < 6u64 {
+            find_roots_around(mut h, mut cells, wire_nid, dirs[i])
+            i += 1u64
+        }
+    } else {
+        let behind: u8 = orientation_behind_dir(orientation)
+        if behind < 6u8 {
+            find_roots_around(mut h, mut cells, wire_nid, behind)
+        }
+    }
+}
+
+priv fn find_roots_around(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, i_dir: u8) {
+    let nb: u32 = get_neighbor(mut h, mut cells, wire_nid, i_dir)
+    let fl: u8 = h.n_flags[nb.to_u64()]
+    if (fl & (NF_CONDUCTOR | NF_SOURCE)) != 0u8 {
+        let wi: u64 = h.n_wire_idx[wire_nid.to_u64()].to_u64()
+        let fd: u8 = (h.w_flow_dir[wi] & 3i8).to_u8()
+        let cards: [u8; 4] = cardinal_neighbors(fd)
+        let i: u64 = 0u64
+        while i < 4u64 {
+            let i_side: u8 = cards[i]
+            let side_nb: u32 = get_neighbor(mut h, mut cells, nb, i_side)
+            if (h.n_flags[side_nb.to_u64()] & NF_WIRE) != 0u8 {
+                find_root(mut h, mut cells, side_nb, i_side.to_i8())
+            }
+            i += 1u64
+        }
+    }
+}
+
+priv fn find_root(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, i_discovery_dir: i8) {
+    let wi: u32 = h.n_wire_idx[wire_nid.to_u64()]
+    if (h.w_flags[wi.to_u64()] & WF_DISCOVERED) != 0u8 {
+        return
+    }
+    discover(mut h, mut cells, wire_nid)
+    find_external_power(mut h, mut cells, wire_nid)
+    find_power(mut h, wi, false)
+    if needs_update(h, wi) {
+        search_root(mut h, wi, i_discovery_dir)
+    }
+}
+
+priv fn build_connections(mut h: WireHandler, mut cells: CellCache, wire_nid: u32, wi: u32) {
+    let cm: WireConnectionManager = wire_conns_empty()
+    let below: u32 = get_neighbor(mut h, mut cells, wire_nid, DIR_DOWN)
+    let above: u32 = get_neighbor(mut h, mut cells, wire_nid, DIR_UP)
+    let below_cond: bool = (h.n_flags[below.to_u64()] & NF_CONDUCTOR) != 0u8
+    let above_cond: bool = (h.n_flags[above.to_u64()] & NF_CONDUCTOR) != 0u8
+
+    let i_dir: u8 = 0u8
+    while i_dir < 4u8 {
+        let nb: u32 = get_neighbor(mut h, mut cells, wire_nid, i_dir)
+        let nfl: u8 = h.n_flags[nb.to_u64()]
+        if (nfl & NF_WIRE) != 0u8 {
+            wire_conns_add(mut cm, nb, i_dir, true, true)
+        } else {
+            let side_cond: bool = (nfl & NF_CONDUCTOR) != 0u8
+            if !side_cond {
+                let dn: u32 = get_neighbor(mut h, mut cells, nb, DIR_DOWN)
+                if (h.n_flags[dn.to_u64()] & NF_WIRE) != 0u8 {
+                    wire_conns_add(mut cm, dn, i_dir, below_cond, true)
+                }
+            }
+            if !above_cond {
+                let up: u32 = get_neighbor(mut h, mut cells, nb, DIR_UP)
+                if (h.n_flags[up.to_u64()] & NF_WIRE) != 0u8 {
+                    wire_conns_add(mut cm, up, i_dir, true, side_cond)
+                }
+            }
+        }
+        i_dir += 1u8
+    }
+    wire_conns_finish(mut cm)
+    h.w_conns[wi.to_u64()] = cm
+}
+
+priv fn discover(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) {
+    let ni: u64 = wire_nid.to_u64()
+    let wi: u32 = h.n_wire_idx[ni]
+    let w: u64 = wi.to_u64()
+    if (h.w_flags[w] & WF_DISCOVERED) != 0u8 {
+        return
+    }
+    let wf: u8 = (h.w_flags[w] | WF_DISCOVERED) & (~WF_SEARCHED)
+    if (wf & (WF_REMOVED | WF_SHOULD_BREAK)) == 0u8 && !cell_can_survive(h.n_cell[ni]) {
+        wf = wf | WF_SHOULD_BREAK
+    }
+    h.w_flags[w] = wf
+    h.w_virtual_power[w] = h.w_current_power[w]
+    h.w_external_power[w] = POWER_UNSET
+    build_connections(mut h, mut cells, wire_nid, wi)
+}
+
+priv fn offer_power(mut h: WireHandler, wi: u32, power: i8, i_dir: u8) -> bool {
+    let w: u64 = wi.to_u64()
+    if (h.w_flags[w] & (WF_REMOVED | WF_SHOULD_BREAK)) != 0u8 {
+        return false
+    }
+    let vp: i8 = h.w_virtual_power[w]
+    let bit: u8 = 1u8 << (i_dir & 3u8)
+    if power == vp {
+        if (h.w_flow_in[w] & bit) == 0u8 {
+            record_undo_wire(mut h, wi)
+            h.w_flow_in[w] = h.w_flow_in[w] | bit
+        }
+        return false
+    }
+    if power > vp {
+        record_undo_wire(mut h, wi)
+        h.w_virtual_power[w] = power
+        h.w_flow_in[w] = bit
+        return true
+    }
+    false
+}
+
+priv fn find_power(mut h: WireHandler, wi: u32, ignore_searched: bool) {
+    let w: u64 = wi.to_u64()
+    let ext: i8 = h.w_external_power[w]
+    h.w_virtual_power[w] = ext
+    h.w_flow_in[w] = 0u8
+    if (h.w_flags[w] & (WF_REMOVED | WF_SHOULD_BREAK)) != 0u8 {
+        return
+    }
+    if ext < (POWER_MAX - POWER_STEP) {
+        find_wire_power(mut h, wi, ignore_searched)
+    }
+}
+
+priv fn find_wire_power(mut h: WireHandler, wi: u32, ignore_searched: bool) {
+    let cm: WireConnectionManager = h.w_conns[wi.to_u64()]
+    let i: u64 = 0u64
+    let total: u64 = cm.total.to_u64()
+    while i < total {
+        let conn: WireConnection = cm.items[i]
+        if conn.accept {
+            let n_wi: u64 = h.n_wire_idx[conn.wire_node.to_u64()].to_u64()
+            if !ignore_searched || (h.w_flags[n_wi] & WF_SEARCHED) == 0u8 {
+                let raw: i8 = h.w_virtual_power[n_wi] - POWER_STEP
+                let power: i8 = if raw > POWER_MIN { raw } else { POWER_MIN }
+                let i_opp: u8 = dir_opposite(conn.i_dir)
+                let _changed: bool = offer_power(mut h, wi, power, i_opp)
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn find_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) {
+    let w: u64 = h.n_wire_idx[wire_nid.to_u64()].to_u64()
+    if (h.w_flags[w] & (WF_REMOVED | WF_SHOULD_BREAK)) != 0u8 || h.w_external_power[w] >= POWER_MIN {
+        return
+    }
+    let ext: i8 = get_external_power(mut h, mut cells, wire_nid)
+    h.w_external_power[w] = ext
+    if ext > h.w_virtual_power[w] {
+        h.w_virtual_power[w] = ext
+    }
+}
+
+priv fn get_external_power(mut h: WireHandler, mut cells: CellCache, wire_nid: u32) -> i8 {
+    let power: i8 = POWER_MIN
+    let i_dir: u8 = 0u8
+    while i_dir < 6u8 {
+        let nb: u32 = get_neighbor(mut h, mut cells, wire_nid, i_dir)
+        let fl: u8 = h.n_flags[nb.to_u64()]
+        if (fl & NF_WIRE) == 0u8 {
+            // Note: TargetBlock is both a conductor AND a signal source.
+            if (fl & NF_CONDUCTOR) != 0u8 {
+                let ds: i8 = get_direct_signal_to(mut h, mut cells, nb)
+                if ds > power {
+                    power = ds
+                }
+            }
+            if (fl & NF_SOURCE) != 0u8 {
+                let ws: i8 = cell_weak_signal(h.n_cell[nb.to_u64()], i_dir)
+                if ws > power {
+                    power = ws
+                }
+            }
+            if power >= POWER_MAX {
+                return POWER_MAX
+            }
+        }
+        i_dir += 1u8
+    }
+    power
+}
+
+priv fn get_direct_signal_to(mut h: WireHandler, mut cells: CellCache, cond_nid: u32) -> i8 {
+    let power: i8 = POWER_MIN
+    let i_dir: u8 = 0u8
+    while i_dir < 6u8 {
+        let nb: u32 = get_neighbor(mut h, mut cells, cond_nid, i_dir)
+        // WireNodes never have NF_SOURCE, so wires cannot strongly power conductors here.
+        if (h.n_flags[nb.to_u64()] & NF_SOURCE) != 0u8 {
+            let ds: i8 = cell_strong_signal(h.n_cell[nb.to_u64()], i_dir)
+            if ds > power {
+                power = ds
+                if power >= POWER_MAX {
+                    return POWER_MAX
+                }
+            }
+        }
+        i_dir += 1u8
+    }
+    power
+}
+
+priv fn needs_update(h: WireHandler, wi: u32) -> bool {
+    let w: u64 = wi.to_u64()
+    (h.w_flags[w] & (WF_REMOVED | WF_SHOULD_BREAK)) != 0u8 || h.w_virtual_power[w] != h.w_current_power[w]
+}
+
+priv fn search_root(mut h: WireHandler, wi: u32, i_backup_flow_dir: i8) {
+    let cfd: i8 = h.w_conns[wi.to_u64()].i_flow_dir
+    let fd: i8 = if cfd >= 0i8 {
+        cfd
+    } else if i_backup_flow_dir < 0i8 {
+        0i8
+    } else {
+        i_backup_flow_dir & 3i8
+    }
+    search_enqueue(mut h, wi, true, fd)
+}
+
+priv fn search_enqueue(mut h: WireHandler, wi: u32, is_root: bool, i_backup_flow_dir: i8) {
+    sq_offer(mut h.search, mut h.w_next_wire.view_of_mut(), wi)
+    let w: u64 = wi.to_u64()
+    let wf: u8 = h.w_flags[w] | WF_SEARCHED
+    if is_root {
+        wf = wf | WF_ROOT
+    } else {
+        wf = wf & (~WF_ROOT)
+    }
+    h.w_flags[w] = wf
+    h.w_flow_dir[w] = i_backup_flow_dir & 3i8
+    h.stats.wires_searched += 1u64
+}
+
+// ---------------------------------------------------------------------------
+// 3-phase update: searchNetwork, depowerNetwork, powerNetwork (batched pump)
+// ---------------------------------------------------------------------------
+
+priv fn try_update(mut h: WireHandler, mut cells: CellCache, _order: UpdateOrder) {
+    if !sq_is_empty(h.search) {
+        search_network(mut h, mut cells)
+        depower_network(mut h)
+        if !h.updating {
+            if !pq_is_empty(h.updates) {
+                h.updating = true
+                h.resume_wire = NO_NODE
+                h.resume_phase = RESUME_NONE
+                h.resume_shape_idx = 0u8
+            }
+        }
+    }
+    if !h.updating {
+        reset_pools(mut h)
+    }
+}
+
+priv fn search_network(mut h: WireHandler, mut cells: CellCache) {
+    // Live-append traversal matching upstream `SimpleQueue.SimpleIterator`.
+    let curr: u32 = h.search.head
+    while curr != NO_WIRE {
+        let cw: u64 = curr.to_u64()
+        let fd: u8 = (h.w_flow_dir[cw] & 3i8).to_u8()
+        let cards: [u8; 4] = cardinal_neighbors(fd)
+        let cm: WireConnectionManager = h.w_conns[cw]
+        let ci: u64 = 0u64
+        while ci < 4u64 {
+            let i_dir: u64 = cards[ci].to_u64()
+            let cnt: u64 = cm.counts[i_dir].to_u64()
+            if cnt > 0u64 {
+                let start: u64 = cm.heads[i_dir].to_u64()
+                let k: u64 = 0u64
+                while k < cnt {
+                    let conn: WireConnection = cm.items[start + k]
+                    if conn.offer {
+                        let n_nid: u32 = conn.wire_node
+                        let n_wi: u32 = h.n_wire_idx[n_nid.to_u64()]
+                        let nw: u64 = n_wi.to_u64()
+                        if (h.w_flags[nw] & WF_SEARCHED) == 0u8 {
+                            discover(mut h, mut cells, n_nid)
+                            find_power(mut h, n_wi, false)
+                            if h.w_virtual_power[nw] < h.w_current_power[nw] {
+                                find_external_power(mut h, mut cells, n_nid)
+                            }
+                            if needs_update(h, n_wi) {
+                                search_enqueue(mut h, n_wi, false, conn.i_dir.to_i8())
+                            }
+                        }
+                    }
+                    k += 1u64
+                }
+            }
+            ci += 1u64
+        }
+        curr = h.w_next_wire[cw]
+    }
+}
+
+priv fn depower_network(mut h: WireHandler) {
+    while !sq_is_empty(h.search) {
+        let wi: u32 = sq_poll(mut h.search, mut h.w_next_wire.view_of_mut())
+        find_power(mut h, wi, true)
+        let w: u64 = wi.to_u64()
+        let wf: u8 = h.w_flags[w]
+        if (wf & (WF_ROOT | WF_REMOVED | WF_SHOULD_BREAK)) != 0u8 || h.w_virtual_power[w] > POWER_MIN {
+            queue_wire(mut h, wi)
+        } else {
+            // Drop below POWER_MIN so any offered power (even 0) is accepted and queued.
+            h.w_virtual_power[w] = h.w_virtual_power[w] - 1i8
+        }
+    }
+}
+
+priv fn find_power_flow(mut h: WireHandler, wi: u32) {
+    let w: u64 = wi.to_u64()
+    let flow: i8 = flow_out_for(h.w_flow_in[w])
+    let next_fd: i8 = if flow >= 0i8 {
+        flow
+    } else {
+        let cfd: i8 = h.w_conns[w].i_flow_dir
+        if cfd >= 0i8 { cfd } else { h.w_flow_dir[w] }
+    }
+    if next_fd != h.w_flow_dir[w] {
+        record_undo_wire(mut h, wi)
+        h.w_flow_dir[w] = next_fd
+    }
+}
+
+priv fn drain_tx_stack(mut h: WireHandler) {
+    while !h.tx_stack.is_empty() {
+        let top: u64 = h.tx_stack.len() - 1u64
+        let fr: TxFrame = h.tx_stack[top]
+        let cards: [u8; 4] = cardinal_neighbors(fr.flow_dir)
+        let fw: u64 = fr.wire_id.to_u64()
+        let advanced: bool = false
+        while fr.card_idx < 4u8 {
+            let d: u64 = cards[fr.card_idx.to_u64()].to_u64()
+            let cnt: u8 = h.w_conns[fw].counts[d]
+            if fr.conn_off < cnt {
+                let head: u64 = h.w_conns[fw].heads[d].to_u64()
+                let conn: WireConnection = h.w_conns[fw].items[head + fr.conn_off.to_u64()]
+                fr.conn_off += 1u8
+                h.tx_stack[top] = fr
+                advanced = true
+                if conn.offer {
+                    let n_nid: u32 = conn.wire_node
+                    let n_wi: u32 = h.n_wire_idx[n_nid.to_u64()]
+                    let raw: i8 = h.w_virtual_power[fw] - POWER_STEP
+                    let power: i8 = if raw > POWER_MIN { raw } else { POWER_MIN }
+                    if offer_power(mut h, n_wi, power, conn.i_dir) {
+                        if needs_update(h, n_wi) {
+                            wh_pq_offer(mut h, n_nid)
+                        } else {
+                            find_power_flow(mut h, n_wi)
+                            let nfd: u8 = (h.w_flow_dir[n_wi.to_u64()] & 3i8).to_u8()
+                            h.tx_stack.push(TxFrame { wire_id: n_wi, card_idx: 0u8, conn_off: 0u8, flow_dir: nfd })
+                        }
+                    }
+                }
+                break
+            } else {
+                fr.card_idx += 1u8
+                fr.conn_off = 0u8
+            }
+        }
+        if !advanced {
+            let _popped: TxFrame = try { h.tx_stack.pop()? } catch {
+                NotFound { .. } => TxFrame { wire_id: NO_WIRE, card_idx: 0u8, conn_off: 0u8, flow_dir: 0u8 },
+            }
+        }
+    }
+}
+
+priv fn transmit_power(mut h: WireHandler, wi: u32) {
+    h.tx_stack.clear()
+    let fd: u8 = (h.w_flow_dir[wi.to_u64()] & 3i8).to_u8()
+    h.tx_stack.push(TxFrame { wire_id: wi, card_idx: 0u8, conn_off: 0u8, flow_dir: fd })
+    drain_tx_stack(mut h)
+}
+
+priv fn queue_wire(mut h: WireHandler, wi: u32) {
+    if needs_update(h, wi) {
+        let nid: u32 = h.w_node[wi.to_u64()]
+        wh_pq_offer(mut h, nid)
+    } else {
+        find_power_flow(mut h, wi)
+        transmit_power(mut h, wi)
+    }
+}
+
+priv fn queue_neighbor(mut h: WireHandler, nid: u32, neighbor_wire_nid: u32) {
+    let ni: u64 = nid.to_u64()
+    let fl: u8 = h.n_flags[ni]
+    if (fl & (NF_WIRE | NF_AIR)) == 0u8 {
+        let old_nw: u32 = h.n_neighbor_wire[ni]
+        if old_nw != neighbor_wire_nid {
+            record_undo_neighbor_wire(mut h, nid, old_nw)
+            h.n_neighbor_wire[ni] = neighbor_wire_nid
+        }
+        wh_pq_offer(mut h, nid)
+    }
+}
+
+priv fn queue_neighbors(mut h: WireHandler, mut cells: CellCache, order: UpdateOrder, wire_nid: u32) {
+    let wi: u64 = h.n_wire_idx[wire_nid.to_u64()].to_u64()
+    let f: u8 = (h.w_flow_dir[wi] & 3i8).to_u8()
+    let r: u8 = (f + 1u8) & 3u8
+    let b: u8 = (f + 2u8) & 3u8
+    let l: u8 = (f + 3u8) & 3u8
+
+    // Resolve the 6 direct neighbors first in upstream order (front, right, back, left, down, up).
+    let direct: [u32; 6] = [NO_NODE, NO_NODE, NO_NODE, NO_NODE, NO_NODE, NO_NODE]
+    direct[f.to_u64()] = get_neighbor(mut h, mut cells, wire_nid, f)
+    direct[r.to_u64()] = get_neighbor(mut h, mut cells, wire_nid, r)
+    direct[b.to_u64()] = get_neighbor(mut h, mut cells, wire_nid, b)
+    direct[l.to_u64()] = get_neighbor(mut h, mut cells, wire_nid, l)
+    direct[DIR_DOWN.to_u64()] = get_neighbor(mut h, mut cells, wire_nid, DIR_DOWN)
+    direct[DIR_UP.to_u64()] = get_neighbor(mut h, mut cells, wire_nid, DIR_UP)
+
+    let steps: [NeighborStep; 24] = neighbor_steps(order, f)
+    let i: u64 = 0u64
+    while i < NEIGHBOR_ORDER_LEN {
+        let st: NeighborStep = steps[i]
+        let first_nid: u32 = direct[st.first.to_u64()]
+        let target: u32 = if st.second == DIR_NONE {
+            first_nid
+        } else {
+            get_neighbor(mut h, mut cells, first_nid, st.second)
+        }
+        queue_neighbor(mut h, target, wire_nid)
+        i += 1u64
+    }
+}
+
+/// Emits up to `max_ops` (must be `>= 1`) ordered `WireOp`s into `out_ops` (cleared first),
+/// recording an exact undo journal so the caller can roll back after any interrupted op.
+pub fn wire_handler_pump_batch(
+    mut h: WireHandler,
+    mut cells: CellCache,
+    order: UpdateOrder,
+    max_ops: u64,
+    mut out_ops: Vec<WireOp>,
+) -> PumpResult {
+    out_ops.clear()
+    h.undo.clear()
+    h.op_meta.clear()
+    h.batch_active = false
+
+    if !h.updating || max_ops == 0u64 {
+        return PumpResult { op_count: 0u64, has_more: h.updating }
+    }
+
+    h.recording_undo = true
+
+    while out_ops.len() < max_ops {
+        if h.resume_phase == RESUME_QUEUE_NEIGHBORS {
+            let wn: u32 = h.resume_wire
+            queue_neighbors(mut h, mut cells, order, wn)
+            h.resume_phase = RESUME_SHAPES
+            h.resume_shape_idx = 0u8
+        } else if h.resume_phase == RESUME_SHAPES {
+            let wn: u32 = h.resume_wire
+            let wni: u64 = wn.to_u64()
+            let wpos: BlockPos3 = h.n_pos[wni]
+            let wcell: RedstoneCell = h.n_cell[wni]
+            let si: u8 = h.resume_shape_idx
+            let emitted: bool = false
+            while si < 6u8 {
+                let i_dir: u8 = SHAPE_UPDATE_ORDER[si.to_u64()]
+                let nb: u32 = get_neighbor(mut h, mut cells, wn, i_dir)
+                let nbi: u64 = nb.to_u64()
+                if (h.n_flags[nbi] & (NF_WIRE | NF_AIR)) == 0u8 {
+                    let opp: u8 = dir_opposite(i_dir)
+                    let next_si: u8 = si + 1u8
+                    let next_phase: u8 = if next_si < 6u8 { RESUME_SHAPES } else { RESUME_NONE }
+                    let next_wire: u32 = if next_si < 6u8 { wn } else { NO_NODE }
+                    out_ops.push(WireOp {
+                        kind: WIRE_OP_SHAPE_UPDATE,
+                        flags: 0u8,
+                        power: wcell.power & 0x0Fu8,
+                        dir: opp,
+                        pos: h.n_pos[nbi],
+                        wire_pos: wpos,
+                        wire_state_id: wcell.state_id,
+                    })
+                    h.op_meta.push(OpMeta {
+                        undo_after: h.undo.len().to_u32(),
+                        resume_wire: next_wire,
+                        resume_phase: next_phase,
+                        resume_shape_idx: if next_si < 6u8 { next_si } else { 0u8 },
+                        prev_power: 0i8,
+                        prev_cell_power: 0u8,
+                    })
+                    h.stats.shape_update_ops += 1u64
+                    h.resume_wire = next_wire
+                    h.resume_phase = next_phase
+                    h.resume_shape_idx = if next_si < 6u8 { next_si } else { 0u8 }
+                    emitted = true
+                    break
+                }
+                si += 1u8
+            }
+            if !emitted {
+                h.resume_wire = NO_NODE
+                h.resume_phase = RESUME_NONE
+                h.resume_shape_idx = 0u8
+            }
+        } else {
+            if pq_is_empty(h.updates) {
+                break
+            }
+            let nid: u32 = wh_pq_poll(mut h)
+            let ni: u64 = nid.to_u64()
+            if (h.n_flags[ni] & NF_WIRE) != 0u8 {
+                let wi: u32 = h.n_wire_idx[ni]
+                if !needs_update(h, wi) {
+                    continue
+                }
+                find_power_flow(mut h, wi)
+                transmit_power(mut h, wi)
+
+                let w: u64 = wi.to_u64()
+                let wf: u8 = h.w_flags[w]
+                let wpos: BlockPos3 = h.n_pos[ni]
+                if (wf & WF_REMOVED) != 0u8 {
+                    // `WireNode.setPower()` returns `true` immediately for removed wires.
+                    h.resume_wire = nid
+                    h.resume_phase = RESUME_QUEUE_NEIGHBORS
+                    h.resume_shape_idx = 0u8
+                } else if (wf & WF_SHOULD_BREAK) != 0u8 {
+                    let old_cp: i8 = h.w_current_power[w]
+                    let old_cell_p: u8 = h.n_cell[ni].power
+                    out_ops.push(WireOp {
+                        kind: WIRE_OP_BREAK_WIRE,
+                        flags: WIRE_OP_FLAG_STOP_ON_NOOP,
+                        power: old_cell_p & 0x0Fu8,
+                        dir: DIR_NONE,
+                        pos: wpos,
+                        wire_pos: wpos,
+                        wire_state_id: h.n_cell[ni].state_id,
+                    })
+                    h.op_meta.push(OpMeta {
+                        undo_after: h.undo.len().to_u32(),
+                        resume_wire: nid,
+                        resume_phase: RESUME_QUEUE_NEIGHBORS,
+                        resume_shape_idx: 0u8,
+                        prev_power: old_cp,
+                        prev_cell_power: old_cell_p,
+                    })
+                    h.stats.break_wire_ops += 1u64
+                    h.resume_wire = nid
+                    h.resume_phase = RESUME_QUEUE_NEIGHBORS
+                    h.resume_shape_idx = 0u8
+                } else {
+                    let old_cp: i8 = h.w_current_power[w]
+                    let old_cell_p: u8 = h.n_cell[ni].power
+                    let new_cp: i8 = clamp_power(h.w_virtual_power[w])
+                    record_undo_wire(mut h, wi)
+                    h.w_current_power[w] = new_cp
+                    h.n_cell[ni].power = new_cp.to_u8()
+                    let op_fl: u8 = WIRE_OP_FLAG_STOP_ON_NOOP
+                        | (if (wf & WF_ADDED) != 0u8 { WIRE_OP_FLAG_ADDED } else { 0u8 })
+                    out_ops.push(WireOp {
+                        kind: WIRE_OP_SET_POWER,
+                        flags: op_fl,
+                        power: new_cp.to_u8(),
+                        dir: DIR_NONE,
+                        pos: wpos,
+                        wire_pos: wpos,
+                        wire_state_id: h.n_cell[ni].state_id,
+                    })
+                    h.op_meta.push(OpMeta {
+                        undo_after: h.undo.len().to_u32(),
+                        resume_wire: nid,
+                        resume_phase: RESUME_QUEUE_NEIGHBORS,
+                        resume_shape_idx: 0u8,
+                        prev_power: old_cp,
+                        prev_cell_power: old_cell_p,
+                    })
+                    h.stats.set_power_ops += 1u64
+                    h.resume_wire = nid
+                    h.resume_phase = RESUME_QUEUE_NEIGHBORS
+                    h.resume_shape_idx = 0u8
+                }
+            } else {
+                let nw: u32 = h.n_neighbor_wire[ni]
+                if nw != NO_NODE {
+                    let nwi: u64 = nw.to_u64()
+                    out_ops.push(WireOp {
+                        kind: WIRE_OP_NEIGHBOR_CHANGED,
+                        flags: 0u8,
+                        power: h.n_cell[nwi].power & 0x0Fu8,
+                        dir: DIR_NONE,
+                        pos: h.n_pos[ni],
+                        wire_pos: h.n_pos[nwi],
+                        wire_state_id: h.n_cell[nwi].state_id,
+                    })
+                    h.op_meta.push(OpMeta {
+                        undo_after: h.undo.len().to_u32(),
+                        resume_wire: NO_NODE,
+                        resume_phase: RESUME_NONE,
+                        resume_shape_idx: 0u8,
+                        prev_power: 0i8,
+                        prev_cell_power: 0u8,
+                    })
+                    h.stats.neighbor_changed_ops += 1u64
+                }
+            }
+        }
+    }
+
+    h.recording_undo = false
+    let has_more: bool = h.resume_phase != RESUME_NONE || !pq_is_empty(h.updates)
+    let count: u64 = out_ops.len()
+    if count == 0u64 && !has_more {
+        h.undo.clear()
+        h.op_meta.clear()
+        h.updating = false
+        reset_pools(mut h)
+    } else if count > 0u64 {
+        h.batch_active = true
+    }
+    PumpResult { op_count: count, has_more }
+}
+
+/// Commits all ops from the most recent `wire_handler_pump_batch` after they executed
+/// without interruption. Returns `true` when the entire network update is now finished.
+pub fn wire_handler_commit_batch(mut h: WireHandler) -> bool {
+    h.undo.clear()
+    h.op_meta.clear()
+    h.batch_active = false
+    if h.resume_phase == RESUME_NONE && pq_is_empty(h.updates) {
+        h.updating = false
+        reset_pools(mut h)
+        return true
+    }
+    false
+}
+
+/// Rolls back all speculative solver state computed after `ops[op_idx]`.
+///
+/// Pass `set_ok = true` when `ops[op_idx]` succeeded (for example, it triggered a nested
+/// wire event during `NEIGHBOR_CHANGED`, `SHAPE_UPDATE`, `BREAK_WIRE`, or `SET_POWER`).
+/// Pass `set_ok = false` when `ops[op_idx]` was a `SET_POWER` or `BREAK_WIRE` whose host
+/// write returned `false`, skipping that wire's `queue_neighbors` and `update_neighbor_shapes`.
+///
+/// Calling this a second time for the same already-rolled-back batch is a safe no-op.
+pub fn wire_handler_rollback_after_op(mut h: WireHandler, op_idx: u64, set_ok: bool) {
+    if !h.batch_active || op_idx >= h.op_meta.len() {
+        return
+    }
+    let meta: OpMeta = h.op_meta[op_idx]
+    let mark: u64 = meta.undo_after.to_u64()
+    while h.undo.len() > mark {
+        let rec: UndoRec = try { h.undo.pop()? } catch {
+            NotFound { .. } => break,
+        }
+        if rec.kind == UNDO_WIRE_STATE {
+            let w: u64 = rec.id.to_u64()
+            let ni: u64 = h.w_node[w].to_u64()
+            h.w_current_power[w] = rec.s0
+            h.w_virtual_power[w] = rec.s1
+            h.w_flow_dir[w] = rec.s2
+            h.w_flow_in[w] = rec.u0
+            h.n_cell[ni].power = rec.u1
+        } else if rec.kind == UNDO_NEIGHBOR_WIRE {
+            h.n_neighbor_wire[rec.id.to_u64()] = rec.a
+        } else if rec.kind == UNDO_PQ_REMOVE {
+            let nid: u32 = rec.id
+            let ni: u64 = nid.to_u64()
+            let prev: u32 = rec.a
+            let next: u32 = rec.b
+            let prio: i8 = rec.s0
+            h.n_pq_prio[ni] = prio
+            h.n_pq_prev[ni] = prev
+            h.n_pq_next[ni] = next
+            if prev == NO_NODE {
+                h.updates.head = nid
+            } else {
+                h.n_pq_next[prev.to_u64()] = nid
+            }
+            if next == NO_NODE {
+                h.updates.tail = nid
+            } else {
+                h.n_pq_prev[next.to_u64()] = nid
+            }
+            h.updates.tails[prio.to_u64()] = rec.c
+            h.updates.size += 1u32
+        } else if rec.kind == UNDO_PQ_INSERT {
+            let nid: u32 = rec.id
+            pq_remove_raw(mut h.updates, mut h.n_pq_prev.view_of_mut(), mut h.n_pq_next.view_of_mut(), h.n_pq_prio.view_of(), nid)
+            h.n_pq_prio[nid.to_u64()] = rec.s0
+        }
+    }
+
+    if set_ok {
+        h.resume_wire = meta.resume_wire
+        h.resume_phase = meta.resume_phase
+        h.resume_shape_idx = meta.resume_shape_idx
+    } else {
+        if meta.resume_wire != NO_NODE && (h.n_flags[meta.resume_wire.to_u64()] & NF_WIRE) != 0u8 {
+            let ni: u64 = meta.resume_wire.to_u64()
+            let w: u64 = h.n_wire_idx[ni].to_u64()
+            h.w_current_power[w] = meta.prev_power
+            h.n_cell[ni].power = meta.prev_cell_power
+        }
+        h.resume_wire = NO_NODE
+        h.resume_phase = RESUME_NONE
+        h.resume_shape_idx = 0u8
+    }
+
+    h.undo.clear()
+    h.op_meta.clear()
+    h.batch_active = false
+    h.stats.rollbacks += 1u64
+}

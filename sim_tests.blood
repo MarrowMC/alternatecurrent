@@ -1,0 +1,163 @@
+namespace alternatecurrent
+
+// `marrow.SimHost` integration tests verifying lifecycle hooks, per-world
+// `alternate-current.conf` blob persistence, corrupt/oversized blob recovery,
+// `.bcfg` defaults, `on_config_reload`, `/alternatecurrent` command execution,
+// `perm_level` gating (`0` and `5` denied, `1..=4` allowed), and multi-dimension
+// `WireHandler` isolation with shared `Primary` config.
+
+priv fn run_sim_cmd(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    sender_id: u32,
+    perm_flags: u32,
+    text: str,
+) -> bool needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
+    marrow.sim_set_event_cancelled(sim, false)
+    marrow.sim_set_event_context(sim, marrow.EventContext {
+        player_id: sender_id,
+        flags: perm_flags,
+        ..marrow.event_context_empty()
+    })
+    marrow.sim_set_command_text(sim, text)
+    on_command_exec()
+    marrow.sim_event_cancelled(sim)
+}
+
+test "sim_lifecycle_commands_permissions_and_persistence" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5f64, y: 64.0f64, z: 0.5f64 })
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+
+        // Fresh world has `modified = true`, so first `on_world_save` writes default blob.
+        on_world_save()
+        let .Ready { lease: l0 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl0: [LiveState] = std.Box.view_of_mut<LiveState>(mut l0.value.inner)
+        assert sl0[0u64].initialized && sl0[0u64].world_loaded
+        assert sl0[0u64].config_save_count == 1u64
+        assert !sl0[0u64].cfg.modified
+        assert !sl0[0u64].wire_hook_wired
+        // Multi-dimension handlers are distinct, while sharing the single Primary config.
+        let ow: u64 = ensure_dim_handler(mut sl0[0u64], 0i32)
+        let ne: u64 = ensure_dim_handler(mut sl0[0u64], -1i32)
+        let en: u64 = ensure_dim_handler(mut sl0[0u64], 1i32)
+        assert ow != ne && ne != en && ensure_dim_handler(mut sl0[0u64], -1i32) == ne
+        marrow.state_release<StateAnchor>(move l0)
+
+        // Second `on_world_save` with no changes does not re-write the blob.
+        on_world_save()
+        let .Ready { lease: l1 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl1: [LiveState] = std.Box.view_of_mut<LiveState>(mut l1.value.inner)
+        assert sl1[0u64].config_save_count == 1u64
+        marrow.state_release<StateAnchor>(move l1)
+
+        // Unrelated command passes through untouched.
+        assert !run_sim_cmd(sim, 1u32, 0u32, "say hello")
+
+        // Non-op (perm 0) and out-of-range (perm 5 -> clamped to 0 by current_command_event) denied.
+        assert run_sim_cmd(sim, 1u32, 0u32, "alternatecurrent off")
+        assert run_sim_cmd(sim, 1u32, 5u32, "alternatecurrent updateOrder vertical_first_inward")
+
+        // Moderator (perm 1) allowed (matches CommandPermissionLevels.LEVEL_MODERATORS).
+        assert run_sim_cmd(sim, 1u32, 1u32, "alternatecurrent")
+        assert run_sim_cmd(sim, 1u32, 1u32, "alternatecurrent off")
+        assert run_sim_cmd(sim, 1u32, 1u32, "alternatecurrent updateOrder vertical_first_inward")
+        assert run_sim_cmd(sim, 1u32, 1u32, "alternatecurrent updateOrder")
+
+        // Invalid updateOrder returns false (Brigadier result 0) and sends red JSON error.
+        assert !run_sim_cmd(sim, 1u32, 2u32, "alternatecurrent updateOrder invalid_mode")
+
+        // Console (sender 0, perm 4) works.
+        assert run_sim_cmd(sim, 0u32, 4u32, "alternatecurrent")
+
+        // Simulate full shutdown + relaunch -> persisted config survives!
+        on_world_save()
+        on_shutdown()
+        on_init()
+        on_world_load()
+
+        let .Ready { lease: l2 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl2: [LiveState] = std.Box.view_of_mut<LiveState>(mut l2.value.inner)
+        assert !sl2[0u64].cfg.enabled
+        assert sl2[0u64].cfg.update_order == .VerticalFirstInward
+        assert !sl2[0u64].cfg.modified
+        assert config_for_dim(sl2[0u64], -1i32) == sl2[0u64].cfg
+        assert config_for_dim(sl2[0u64], 1i32) == sl2[0u64].cfg
+        marrow.state_release<StateAnchor>(move l2)
+
+        // Enable debug via `.bcfg` + `on_config_reload` -> `resetProfiler` unlocks.
+        assert !run_sim_cmd(sim, 1u32, 4u32, "alternatecurrent resetProfiler")
+        marrow.Save.cfg_set(CFG_KEY_DEBUG, "true")
+        on_config_reload()
+        assert run_sim_cmd(sim, 1u32, 4u32, "alternatecurrent resetProfiler")
+
+        // Verify recorded player messages.
+        let msgs: Vec<marrow.SimPlayerMessage> = marrow.sim_player_messages(sim)
+        assert msgs.len() == 10u64
+        assert msgs[0u64].kind == (marrow.MSG_KIND_SYSTEM | marrow.MSG_FLAG_JSON)
+        assert msgs[2u64].text == "Alternate Current is currently enabled"
+        assert msgs[3u64].text == "Alternate Current has been disabled!"
+        assert msgs[4u64].text == "update order has been set to vertical_first_inward!"
+        assert msgs[5u64].text == "Update order is currently vertical_first_inward"
+        assert msgs[6u64].kind == (marrow.MSG_KIND_SYSTEM | marrow.MSG_FLAG_JSON)
+        assert msgs[6u64].text == "{\"text\":\"no such update order: invalid_mode\",\"color\":\"red\"}"
+        assert msgs[7u64].player_id == 0u32
+        assert msgs[7u64].text == "Alternate Current is currently disabled"
+        assert msgs[9u64].text == "profiler results have been cleared!"
+
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "sim_bcfg_defaults_and_corrupt_save_blob_recovery" {
+    let sim = marrow.sim_new()
+    provide { marrow.SimHost(sim) } {
+        marrow.Save.cfg_set(CFG_KEY_ENABLED, "false")
+        marrow.Save.cfg_set(CFG_KEY_UPDATE_ORDER, "vertical_first_outward")
+        on_init()
+        on_world_load()
+
+        let .Ready { lease: l0 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl0: [LiveState] = std.Box.view_of_mut<LiveState>(mut l0.value.inner)
+        assert !sl0[0u64].cfg.enabled
+        assert sl0[0u64].cfg.update_order == .VerticalFirstOutward
+        assert sl0[0u64].cfg.modified
+        marrow.state_release<StateAnchor>(move l0)
+
+        // Corrupt (invalid UTF-8) blob falls back to defaults and marks modified.
+        let junk: [u8; 4] = [0xFFu8, 0xFEu8, 0x01u8, 0x02u8]
+        assert marrow.Save.save_blob(SAVE_KEY_CONFIG, junk)
+        on_world_load()
+        let .Ready { lease: l1 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl1: [LiveState] = std.Box.view_of_mut<LiveState>(mut l1.value.inner)
+        assert !sl1[0u64].cfg.enabled
+        assert sl1[0u64].cfg.update_order == .VerticalFirstOutward
+        assert sl1[0u64].cfg.modified
+        marrow.state_release<StateAnchor>(move l1)
+
+        // Oversized blob falls back to defaults and marks modified.
+        let huge: Vec<u8> = Vec.filled<u8>(SAVE_MAX_BYTES + 16u64, 65u8)
+        assert marrow.Save.save_blob(SAVE_KEY_CONFIG, huge.view_of())
+        on_world_load()
+        let .Ready { lease: l2 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl2: [LiveState] = std.Box.view_of_mut<LiveState>(mut l2.value.inner)
+        assert sl2[0u64].cfg.modified
+        marrow.state_release<StateAnchor>(move l2)
+
+        // Saving rewrites a clean, valid config blob.
+        on_world_save()
+        on_world_load()
+        let .Ready { lease: l3 } = marrow.state_try_claim<StateAnchor>() else { assert false; return }
+        let sl3: [LiveState] = std.Box.view_of_mut<LiveState>(mut l3.value.inner)
+        assert !sl3[0u64].cfg.modified
+        assert !sl3[0u64].cfg.enabled
+        assert sl3[0u64].cfg.update_order == .VerticalFirstOutward
+        marrow.state_release<StateAnchor>(move l3)
+
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}

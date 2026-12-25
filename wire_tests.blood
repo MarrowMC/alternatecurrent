@@ -1,0 +1,2149 @@
+namespace alternatecurrent
+
+// Comprehensive unit, property, differential, fuzz, non-locationality,
+// rotation-symmetry, re-entrancy, batch-rollback, codec, config, command,
+// profiler, and `@budget(max_heap_allocs: 0)` tests for `alternatecurrent`.
+
+// ---------------------------------------------------------------------------
+// Deterministic PRNG (SplitMix64 / xorshift64*)
+// ---------------------------------------------------------------------------
+
+@overflow(wrap)
+priv fn rng_next(mut state: u64) -> u64 {
+    let x: u64 = state
+    x = x ^ (x << 13u64)
+    x = x ^ (x >> 7u64)
+    x = x ^ (x << 17u64)
+    state = x
+    x
+}
+
+priv fn rng_range(mut state: u64, n: u64) -> u64 {
+    rng_next(mut state) % n
+}
+
+priv fn abs_i32(v: i32) -> i32 {
+    if v < 0i32 { 0i32 - v } else { v }
+}
+
+// ---------------------------------------------------------------------------
+// In-memory `SimWireWorld` (zero-alloc after warmup) + vanilla block models
+// ---------------------------------------------------------------------------
+
+priv const BK_AIR: u8 = 0u8
+priv const BK_STONE: u8 = 1u8       // conductor, sturdy UP
+priv const BK_GLASS: u8 = 2u8       // non-conductor, sturdy UP (1-way up)
+priv const BK_GLOWSTONE: u8 = 3u8   // non-conductor, sturdy UP (1-way up)
+priv const BK_TOP_SLAB: u8 = 4u8    // non-conductor, sturdy UP (1-way up)
+priv const BK_BOT_SLAB: u8 = 5u8    // non-conductor, NOT sturdy UP (wire breaks)
+priv const BK_HOPPER: u8 = 6u8      // non-conductor, NOT sturdy UP, special-cased in canSurviveOn!
+priv const BK_WIRE: u8 = 7u8        // redstone_wire(power = param, shape = aux)
+priv const BK_LEVER: u8 = 8u8       // param: 0/1, aux: attached_dir (DIR_* from lever into supporting block)
+priv const BK_TORCH: u8 = 9u8       // param: 0/1, aux: attached_dir (DIR_DOWN for standing, 0..3 for wall)
+priv const BK_RS_BLOCK: u8 = 10u8   // weak 15 all 6, strong 0, non-conductor, sturdy UP
+priv const BK_REPEATER: u8 = 11u8   // param: 0/1, aux: out_dir (DIR_* where signal exits)
+priv const BK_COMPARATOR: u8 = 12u8 // param: 0..15, aux: out_dir
+priv const BK_OBSERVER: u8 = 13u8   // param: 0/1, aux: out_dir (back face emitting signal), sturdy UP, non-conductor
+priv const BK_TARGET: u8 = 14u8     // param: 0..15, BOTH conductor AND signal source (weak=param all 6, strong=0)
+priv const BK_LAMP: u8 = 15u8       // conductor, sturdy UP, passive receiver
+priv const BK_PISTON: u8 = 16u8     // non-conductor, sturdy UP, passive receiver / reaction trigger
+
+// Wire shape tags encoded in `aux` (and preserved in `state_id` upper bits).
+priv const SHAPE_CROSS: u8 = 0x0Fu8
+priv const SHAPE_DOT: u8 = 0x00u8
+priv const SHAPE_EW: u8 = 0x05u8
+priv const SHAPE_NS: u8 = 0x0Au8
+
+@derive(Copy, Eq)
+priv struct SimBlock {
+    priv kind: u8
+    priv param: u8
+    priv aux: u8
+}
+
+priv fn sb(kind: u8, param: u8, aux: u8) -> SimBlock {
+    SimBlock { kind, param, aux }
+}
+
+priv fn sb_air() -> SimBlock { sb(BK_AIR, 0u8, 0u8) }
+priv fn sb_stone() -> SimBlock { sb(BK_STONE, 0u8, 0u8) }
+priv fn sb_wire(power: u8) -> SimBlock { sb(BK_WIRE, power & 0x0Fu8, SHAPE_CROSS) }
+priv fn sb_wire_shape(power: u8, shape: u8) -> SimBlock { sb(BK_WIRE, power & 0x0Fu8, shape) }
+
+priv fn sb_supports_wire(b: SimBlock) -> bool {
+    b.kind == BK_STONE
+        || b.kind == BK_GLASS
+        || b.kind == BK_GLOWSTONE
+        || b.kind == BK_TOP_SLAB
+        || b.kind == BK_HOPPER
+        || b.kind == BK_RS_BLOCK
+        || b.kind == BK_OBSERVER
+        || b.kind == BK_TARGET
+        || b.kind == BK_LAMP
+        || b.kind == BK_PISTON
+}
+
+priv fn sb_wire_state_id(shape: u8, power: u8) -> u32 {
+    0x1000u32 | (shape.to_u32() << 4u32) | (power & 0x0Fu8).to_u32()
+}
+
+/// Converts a `SimBlock` (plus whether the block below supports a wire) into a `RedstoneCell`.
+///
+/// Remember the direction convention of `BlockState.getSignal(level, pos, dir)` in
+/// `WireHandler`: `dir` points FROM the querying block INTO `pos`. So a component at
+/// `pos` emitting toward `out_dir` is queried by `pos + out_dir` with `dir = opposite(out_dir)`.
+priv fn sb_to_cell(b: SimBlock, below_supports: bool) -> RedstoneCell {
+    if b.kind == BK_AIR {
+        return cell_air()
+    }
+    if b.kind == BK_WIRE {
+        return cell_wire(b.param, below_supports, sb_wire_state_id(b.aux, b.param))
+    }
+    let fl: u8 = CELL_IN_BOUNDS
+    let weak: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let strong: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+
+    if b.kind == BK_STONE || b.kind == BK_LAMP {
+        fl = fl | CELL_CONDUCTOR
+    } else if b.kind == BK_TARGET {
+        fl = fl | CELL_CONDUCTOR | CELL_SIGNAL_SOURCE
+        let p: u8 = b.param & 0x0Fu8
+        weak = [p, p, p, p, p, p]
+    } else if b.kind == BK_RS_BLOCK {
+        fl = fl | CELL_SIGNAL_SOURCE
+        weak = [15u8, 15u8, 15u8, 15u8, 15u8, 15u8]
+    } else if b.kind == BK_LEVER {
+        fl = fl | CELL_SIGNAL_SOURCE
+        if b.param != 0u8 {
+            weak = [15u8, 15u8, 15u8, 15u8, 15u8, 15u8]
+            if b.aux < 6u8 {
+                let qdir: u8 = dir_opposite(b.aux)
+                strong[qdir.to_u64()] = 15u8
+            }
+        }
+    } else if b.kind == BK_TORCH {
+        fl = fl | CELL_SIGNAL_SOURCE
+        if b.param != 0u8 {
+            // Weak 15 in all directions EXCEPT toward the attached block (`b.aux`).
+            let d: u8 = 0u8
+            while d < 6u8 {
+                let out_d: u8 = dir_opposite(d)
+                if out_d != b.aux {
+                    weak[d.to_u64()] = 15u8
+                }
+                d += 1u8
+            }
+            // Strong 15 strictly upward (queried from pos + UP with dir = DOWN).
+            strong[DIR_DOWN.to_u64()] = 15u8
+        }
+    } else if b.kind == BK_REPEATER || b.kind == BK_OBSERVER {
+        fl = fl | CELL_SIGNAL_SOURCE
+        if b.param != 0u8 && b.aux < 6u8 {
+            let qdir: u8 = dir_opposite(b.aux)
+            weak[qdir.to_u64()] = 15u8
+            strong[qdir.to_u64()] = 15u8
+        }
+    } else if b.kind == BK_COMPARATOR {
+        fl = fl | CELL_SIGNAL_SOURCE
+        let p: u8 = b.param & 0x0Fu8
+        if p > 0u8 && b.aux < 6u8 {
+            let qdir: u8 = dir_opposite(b.aux)
+            weak[qdir.to_u64()] = p
+            strong[qdir.to_u64()] = p
+        }
+    }
+    RedstoneCell {
+        flags: fl,
+        power: 0u8,
+        weak_packed: pack_signals(weak),
+        strong_packed: pack_signals(strong),
+        state_id: b.kind.to_u32(),
+    }
+}
+
+/// One-shot synchronous reaction fired when `trigger_kind` hits `trigger_pos`.
+/// Simulates instant-wire / piston / BUD side effects during `powerNetwork()`.
+@derive(Copy, Eq)
+priv struct SimReaction {
+    priv fired: bool
+    priv trigger_kind: u8
+    priv trigger_pos: BlockPos3
+    priv edit_pos: BlockPos3
+    priv edit_block: SimBlock
+    priv emit_ev_kind: u8 // 0 = none, else WIRE_EV_*
+    priv emit_ev_pos: BlockPos3
+    priv emit_ev_orient: WireOrientation
+}
+
+priv struct SimWireWorld {
+    priv b_index: PosMap
+    priv b_pos: Vec<BlockPos3>
+    priv b_val: Vec<SimBlock>
+    priv b_len: u64
+    priv cells: CellCache
+    priv trace: Vec<WireOp>
+    priv record_trace: bool
+    priv drops: Vec<BlockPos3>
+    priv record_drops: bool
+    priv set_count: u64
+    priv set_noop_count: u64
+    priv break_count: u64
+    priv shape_count: u64
+    priv neighbor_count: u64
+    priv added_shape_count: u64
+    priv fire_self_remove_on_break: bool
+    priv force_noop_pos: Option<BlockPos3>
+    priv reactions: Vec<SimReaction>
+    priv op_buf: Vec<WireOp>
+}
+
+priv fn sim_world_new() -> SimWireWorld {
+    SimWireWorld {
+        b_index: pos_map_new(),
+        b_pos: Vec.new<BlockPos3>(),
+        b_val: Vec.new<SimBlock>(),
+        b_len: 0u64,
+        cells: cell_cache_new(-64i32, 319i32),
+        trace: Vec.new<WireOp>(),
+        record_trace: true,
+        drops: Vec.new<BlockPos3>(),
+        record_drops: true,
+        set_count: 0u64,
+        set_noop_count: 0u64,
+        break_count: 0u64,
+        shape_count: 0u64,
+        neighbor_count: 0u64,
+        added_shape_count: 0u64,
+        fire_self_remove_on_break: true,
+        force_noop_pos: .None,
+        reactions: Vec.new<SimReaction>(),
+        op_buf: Vec.new<WireOp>(),
+    }
+}
+
+priv fn sim_world_clear_counters(mut w: SimWireWorld) {
+    w.trace.clear()
+    w.drops.clear()
+    w.set_count = 0u64
+    w.set_noop_count = 0u64
+    w.break_count = 0u64
+    w.shape_count = 0u64
+    w.neighbor_count = 0u64
+    w.added_shape_count = 0u64
+    w.cells.read_count = 0u64
+    w.cells.miss_count = 0u64
+}
+
+priv fn sim_world_get(w: SimWireWorld, pos: BlockPos3) -> SimBlock {
+    if pos.y < w.cells.min_y || pos.y > w.cells.max_y {
+        return sb_air()
+    }
+    let slot: u32 = pos_map_get(w.b_index, pack_pos3(pos))
+    if slot == POS_MAP_NONE { sb_air() } else { w.b_val[slot.to_u64()] }
+}
+
+priv fn sim_world_set(mut w: SimWireWorld, pos: BlockPos3, blk: SimBlock) {
+    if pos.y < w.cells.min_y || pos.y > w.cells.max_y {
+        return
+    }
+    let key: u64 = pack_pos3(pos)
+    let slot: u32 = pos_map_get(w.b_index, key)
+    if slot != POS_MAP_NONE {
+        w.b_val[slot.to_u64()] = blk
+    } else {
+        let idx: u64 = w.b_len
+        if idx < w.b_val.len() {
+            w.b_pos[idx] = pos
+            w.b_val[idx] = blk
+        } else {
+            w.b_pos.push(pos)
+            w.b_val.push(blk)
+        }
+        w.b_len = idx + 1u64
+        let _prev: u32 = pos_map_insert(mut w.b_index, key, idx.to_u32())
+    }
+    let below: SimBlock = sim_world_get(w, pos_offset(pos, DIR_DOWN))
+    cell_cache_set(mut w.cells, pos, sb_to_cell(blk, sb_supports_wire(below)))
+    // Refresh `canSurvive` of any wire directly above `pos`.
+    let up_pos: BlockPos3 = pos_offset(pos, DIR_UP)
+    let up_blk: SimBlock = sim_world_get(w, up_pos)
+    if up_blk.kind == BK_WIRE {
+        cell_cache_set(mut w.cells, up_pos, sb_to_cell(up_blk, sb_supports_wire(blk)))
+    }
+}
+
+priv fn sim_world_wire_power(w: SimWireWorld, pos: BlockPos3) -> i8 {
+    let b: SimBlock = sim_world_get(w, pos)
+    if b.kind == BK_WIRE { b.param.to_i8() } else { -1i8 }
+}
+
+priv fn sim_world_fire_reactions(
+    mut h: WireHandler,
+    mut w: SimWireWorld,
+    order: UpdateOrder,
+    op_idx: u64,
+    op_kind: u8,
+    op_pos: BlockPos3,
+) -> bool {
+    let triggered: bool = false
+    let ri: u64 = 0u64
+    while ri < w.reactions.len() {
+        let rx: SimReaction = w.reactions[ri]
+        if !rx.fired && rx.trigger_kind == op_kind && rx.trigger_pos == op_pos {
+            w.reactions[ri].fired = true
+            let prev_blk: SimBlock = sim_world_get(w, rx.emit_ev_pos)
+            let prev_cell: RedstoneCell = cell_cache_peek(w.cells, rx.emit_ev_pos)
+            sim_world_set(mut w, rx.edit_pos, rx.edit_block)
+            if rx.emit_ev_kind != 0u8 {
+                if !triggered {
+                    wire_handler_rollback_after_op(mut h, op_idx, true)
+                    triggered = true
+                }
+                let ev_cell: RedstoneCell = if rx.emit_ev_kind == WIRE_EV_REMOVED {
+                    if prev_blk.kind == BK_WIRE { prev_cell } else { cell_wire(0u8, false, 0u32) }
+                } else {
+                    cell_cache_peek(w.cells, rx.emit_ev_pos)
+                }
+                let ev: WireEvent = WireEvent {
+                    kind: rx.emit_ev_kind,
+                    pos: rx.emit_ev_pos,
+                    cell: ev_cell,
+                    orientation: rx.emit_ev_orient,
+                }
+                let _ok: bool = wire_handler_dispatch_event(mut h, mut w.cells, order, ev, true)
+            }
+        }
+        ri += 1u64
+    }
+    triggered
+}
+
+/// Drives `WireHandler` to completion against `SimWireWorld` using batch size `batch_cap`.
+/// Mirrors the exact host-side `RWE1` pump loop (including rollback on `SET_NOOP` and
+/// synchronous nested wire events).
+priv fn sim_pump(mut h: WireHandler, mut w: SimWireWorld, order: UpdateOrder, batch_cap: u64, lazy_final_commit: bool) {
+    let cap: u64 = if batch_cap == 0u64 { 1u64 } else { batch_cap }
+    while wire_handler_is_updating(h) {
+        let res: PumpResult = wire_handler_pump_batch(mut h, mut w.cells, order, cap, mut w.op_buf)
+        if res.op_count == 0u64 {
+            if !res.has_more {
+                break
+            }
+            continue
+        }
+        let interrupted: bool = false
+        let i: u64 = 0u64
+        while i < res.op_count {
+            let op: WireOp = w.op_buf[i]
+            if op.kind == WIRE_OP_SET_POWER {
+                let forced_noop: bool = match w.force_noop_pos {
+                    .Some(fp) => fp == op.pos,
+                    .None => false,
+                }
+                let cur: SimBlock = sim_world_get(w, op.pos)
+                let ok: bool = !forced_noop
+                    && op.pos.y >= w.cells.min_y
+                    && op.pos.y <= w.cells.max_y
+                    && cur.kind == BK_WIRE
+                    && cur.param != op.power
+                if !ok {
+                    w.set_noop_count += 1u64
+                    wire_handler_rollback_after_op(mut h, i, false)
+                    interrupted = true
+                    break
+                }
+                // Preserve wire shape (`cur.aux`), updating only `POWER`.
+                sim_world_set(mut w, op.pos, sb_wire_shape(op.power, cur.aux))
+                w.set_count += 1u64
+                if (op.flags & WIRE_OP_FLAG_ADDED) != 0u8 {
+                    w.added_shape_count += 1u64
+                }
+                if w.record_trace {
+                    w.trace.push(op)
+                }
+                if sim_world_fire_reactions(mut h, mut w, order, i, op.kind, op.pos) {
+                    interrupted = true
+                    break
+                }
+            } else if op.kind == WIRE_OP_BREAK_WIRE {
+                let cur: SimBlock = sim_world_get(w, op.pos)
+                if cur.kind != BK_WIRE {
+                    w.set_noop_count += 1u64
+                    wire_handler_rollback_after_op(mut h, i, false)
+                    interrupted = true
+                    break
+                }
+                let prev_cell: RedstoneCell = cell_cache_peek(w.cells, op.pos)
+                if w.record_drops {
+                    w.drops.push(op.pos)
+                }
+                sim_world_set(mut w, op.pos, sb_air())
+                w.break_count += 1u64
+                if w.record_trace {
+                    w.trace.push(op)
+                }
+                if w.fire_self_remove_on_break {
+                    // Simulate `Level.setBlock(AIR, UPDATE_CLIENTS)` invoking `affectNeighborsAfterRemoval`.
+                    wire_handler_rollback_after_op(mut h, i, true)
+                    wire_handler_on_removed(mut h, mut w.cells, order, op.pos, prev_cell, true)
+                    interrupted = true
+                }
+                if sim_world_fire_reactions(mut h, mut w, order, i, op.kind, op.pos) {
+                    interrupted = true
+                }
+                if interrupted {
+                    break
+                }
+            } else if op.kind == WIRE_OP_SHAPE_UPDATE {
+                w.shape_count += 1u64
+                if w.record_trace {
+                    w.trace.push(op)
+                }
+                if sim_world_fire_reactions(mut h, mut w, order, i, op.kind, op.pos) {
+                    interrupted = true
+                    break
+                }
+            } else if op.kind == WIRE_OP_NEIGHBOR_CHANGED {
+                w.neighbor_count += 1u64
+                if w.record_trace {
+                    w.trace.push(op)
+                }
+                if sim_world_fire_reactions(mut h, mut w, order, i, op.kind, op.pos) {
+                    interrupted = true
+                    break
+                }
+            }
+            i += 1u64
+        }
+        if !interrupted {
+            if lazy_final_commit && !res.has_more {
+                break
+            }
+            let done: bool = wire_handler_commit_batch(mut h)
+            if done {
+                break
+            }
+        }
+    }
+}
+
+priv fn sim_update_wire(
+    mut h: WireHandler,
+    mut w: SimWireWorld,
+    order: UpdateOrder,
+    pos: BlockPos3,
+    orient: WireOrientation,
+    batch_cap: u64,
+) -> bool {
+    let c: RedstoneCell = cell_cache_peek(w.cells, pos)
+    let handled: bool = wire_handler_on_updated(mut h, mut w.cells, order, pos, c, orient, false)
+    if handled {
+        sim_pump(mut h, mut w, order, batch_cap, false)
+    }
+    handled
+}
+
+priv fn sim_place_wire(
+    mut h: WireHandler,
+    mut w: SimWireWorld,
+    order: UpdateOrder,
+    pos: BlockPos3,
+    shape: u8,
+    batch_cap: u64,
+) {
+    sim_world_set(mut w, pos, sb_wire_shape(0u8, shape))
+    let c: RedstoneCell = cell_cache_peek(w.cells, pos)
+    wire_handler_on_added(mut h, mut w.cells, order, pos, c, false)
+    sim_pump(mut h, mut w, order, batch_cap, false)
+}
+
+priv fn sim_remove_wire(
+    mut h: WireHandler,
+    mut w: SimWireWorld,
+    order: UpdateOrder,
+    pos: BlockPos3,
+    batch_cap: u64,
+) {
+    let prev: RedstoneCell = cell_cache_peek(w.cells, pos)
+    sim_world_set(mut w, pos, sb_air())
+    wire_handler_on_removed(mut h, mut w.cells, order, pos, prev, false)
+    sim_pump(mut h, mut w, order, batch_cap, false)
+}
+
+/// Notifies all wires within Manhattan distance 1..=2 of `origin` (simulating vanilla
+/// `updateNeighborsAt` around a changed non-wire block and its strong-powered neighbors).
+priv fn sim_notify_wires_around(
+    mut h: WireHandler,
+    mut w: SimWireWorld,
+    order: UpdateOrder,
+    origin: BlockPos3,
+    batch_cap: u64,
+) {
+    let dx: i32 = -2i32
+    while dx <= 2i32 {
+        let dy: i32 = -2i32
+        while dy <= 2i32 {
+            let dz: i32 = -2i32
+            while dz <= 2i32 {
+                let dist: i32 = abs_i32(dx) + abs_i32(dy) + abs_i32(dz)
+                if dist >= 1i32 && dist <= 2i32 {
+                    let p: BlockPos3 = pos3(origin.x + dx, origin.y + dy, origin.z + dz)
+                    if sim_world_get(w, p).kind == BK_WIRE {
+                        let _ok: bool = sim_update_wire(mut h, mut w, order, p, orientation_none(), batch_cap)
+                    }
+                }
+                dz += 1i32
+            }
+            dy += 1i32
+        }
+        dx += 1i32
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Independent Bellman-Ford fixed-point redstone wire power oracle
+// ---------------------------------------------------------------------------
+
+priv fn oracle_ext_power(w: SimWireWorld, p: BlockPos3) -> i8 {
+    let best: i8 = 0i8
+    let d: u8 = 0u8
+    while d < 6u8 {
+        let np: BlockPos3 = pos_offset(p, d)
+        let nc: RedstoneCell = cell_cache_peek(w.cells, np)
+        if !cell_is_wire(nc) {
+            if cell_is_conductor(nc) {
+                let d2: u8 = 0u8
+                while d2 < 6u8 {
+                    let n2: RedstoneCell = cell_cache_peek(w.cells, pos_offset(np, d2))
+                    if cell_is_signal_source(n2) {
+                        let s: i8 = cell_strong_signal(n2, d2)
+                        if s > best { best = s }
+                    }
+                    d2 += 1u8
+                }
+            }
+            if cell_is_signal_source(nc) {
+                let ws: i8 = cell_weak_signal(nc, d)
+                if ws > best { best = ws }
+            }
+        }
+        d += 1u8
+    }
+    best
+}
+
+/// Verifies every surviving wire in `w` matches the unique least fixed point of
+/// vanilla redstone wire propagation (and no unsupported wire remains if `check_survive`).
+priv fn assert_matches_oracle(w: SimWireWorld, check_survive: bool) {
+    let wires: Vec<BlockPos3> = Vec.new<BlockPos3>()
+    let wmap: PosMap = pos_map_new()
+    let i: u64 = 0u64
+    while i < w.b_len {
+        if w.b_val[i].kind == BK_WIRE {
+            let p: BlockPos3 = w.b_pos[i]
+            if check_survive {
+                let below: SimBlock = sim_world_get(w, pos_offset(p, DIR_DOWN))
+                assert sb_supports_wire(below)
+            }
+            let idx: u32 = wires.len().to_u32()
+            wires.push(p)
+            let _prev: u32 = pos_map_insert(mut wmap, pack_pos3(p), idx)
+        }
+        i += 1u64
+    }
+    let n: u64 = wires.len()
+    let exp: Vec<i8> = Vec.with_capacity<i8>(n)
+    let j: u64 = 0u64
+    while j < n {
+        exp.push(oracle_ext_power(w, wires[j]))
+        j += 1u64
+    }
+    // Relax up to 16 rounds (max signal length is 15).
+    let round: u64 = 0u64
+    while round < 16u64 {
+        let changed: bool = false
+        let k: u64 = 0u64
+        while k < n {
+            let p: BlockPos3 = wires[k]
+            let above_cond: bool = cell_is_conductor(cell_cache_peek(w.cells, pos_offset(p, DIR_UP)))
+            let below_cond: bool = cell_is_conductor(cell_cache_peek(w.cells, pos_offset(p, DIR_DOWN)))
+            let offer: i8 = if exp[k] > 1i8 { exp[k] - 1i8 } else { 0i8 }
+            if offer > 0i8 {
+                let d: u8 = 0u8
+                while d < 4u8 {
+                    let sp: BlockPos3 = pos_offset(p, d)
+                    let sc: RedstoneCell = cell_cache_peek(w.cells, sp)
+                    if cell_is_wire(sc) {
+                        let ti: u32 = pos_map_get(wmap, pack_pos3(sp))
+                        if ti != POS_MAP_NONE && offer > exp[ti.to_u64()] {
+                            exp[ti.to_u64()] = offer
+                            changed = true
+                        }
+                    } else {
+                        let side_cond: bool = cell_is_conductor(sc)
+                        // Down step: allowed only if side is NOT conductor AND block below `p` IS conductor.
+                        if !side_cond && below_cond {
+                            let dp: BlockPos3 = pos_offset(sp, DIR_DOWN)
+                            let ti: u32 = pos_map_get(wmap, pack_pos3(dp))
+                            if ti != POS_MAP_NONE && offer > exp[ti.to_u64()] {
+                                exp[ti.to_u64()] = offer
+                                changed = true
+                            }
+                        }
+                        // Up step: allowed whenever block above `p` is NOT conductor.
+                        if !above_cond {
+                            let up: BlockPos3 = pos_offset(sp, DIR_UP)
+                            let ti: u32 = pos_map_get(wmap, pack_pos3(up))
+                            if ti != POS_MAP_NONE && offer > exp[ti.to_u64()] {
+                                exp[ti.to_u64()] = offer
+                                changed = true
+                            }
+                        }
+                    }
+                    d += 1u8
+                }
+            }
+            k += 1u64
+        }
+        if !changed {
+            break
+        }
+        round += 1u64
+    }
+    let m: u64 = 0u64
+    while m < n {
+        let got: i8 = sim_world_wire_power(w, wires[m])
+        assert got == exp[m]
+        m += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Directions, pack_pos, FLOW_IN_TO_FLOW_OUT, orientation
+// ---------------------------------------------------------------------------
+
+test "directions_pack_pos_flow_and_orientation" {
+    assert dir_opposite(DIR_WEST) == DIR_EAST
+    assert dir_opposite(DIR_EAST) == DIR_WEST
+    assert dir_opposite(DIR_NORTH) == DIR_SOUTH
+    assert dir_opposite(DIR_SOUTH) == DIR_NORTH
+    assert dir_opposite(DIR_DOWN) == DIR_UP
+    assert dir_opposite(DIR_UP) == DIR_DOWN
+    assert dir_opposite(6u8) == DIR_NONE
+    assert dir_opposite(DIR_NONE) == DIR_NONE
+
+    let d: u8 = 0u8
+    while d < 6u8 {
+        let f: u8 = dir_to_mc_face(d)
+        assert dir_from_mc_face(f) == d
+        let p: BlockPos3 = pos_offset(pos_offset(pos3(10i32, 64i32, -5i32), d), dir_opposite(d))
+        assert p == pos3(10i32, 64i32, -5i32)
+        d += 1u8
+    }
+    assert dir_from_mc_face(prim.FACE_NONE) == DIR_NONE
+    assert dir_to_mc_face(DIR_NONE) == prim.FACE_NONE
+
+    // `BlockPos.asLong()` round-trip across extremes and negative coords.
+    let samples: [BlockPos3; 8] = [
+        pos3(0i32, 0i32, 0i32),
+        pos3(-1i32, -1i32, -1i32),
+        pos3(1i32, -64i32, -1i32),
+        pos3(-17i32, 319i32, 42i32),
+        pos3(30_000_000i32, 2047i32, -30_000_000i32),
+        pos3(-30_000_000i32, -2048i32, 30_000_000i32),
+        pos3(-33_554_432i32, -2048i32, -33_554_432i32),
+        pos3(33_554_431i32, 2047i32, 33_554_431i32),
+    ]
+    let i: u64 = 0u64
+    while i < 8u64 {
+        assert unpack_pos(pack_pos3(samples[i])) == samples[i]
+        i += 1u64
+    }
+
+    // All 16 FLOW_IN_TO_FLOW_OUT entries.
+    let expected_flow: [i8; 16] = [
+        -1i8, 0i8, 1i8, 1i8, 2i8, -1i8, 2i8, 1i8,
+        3i8, 0i8, -1i8, 0i8, 3i8, 3i8, 2i8, -1i8,
+    ]
+    let mask: u8 = 0u8
+    while mask < 16u8 {
+        assert flow_out_for(mask) == expected_flow[mask.to_u64()]
+        mask += 1u8
+    }
+
+    // Orientation helpers & ExperimentalRedstoneUtils deterministic front.
+    assert !orientation_is_present(orientation_none())
+    assert orientation_bias_dir(orientation_none()) == FLOW_NONE
+    assert orientation_behind_dir(orientation_none()) == DIR_NONE
+    let oh: WireOrientation = orientation_of(DIR_EAST, DIR_UP)
+    assert orientation_is_present(oh)
+    assert orientation_bias_dir(oh) == DIR_EAST.to_i8()
+    assert orientation_behind_dir(oh) == DIR_WEST
+    let ov: WireOrientation = orientation_of(DIR_UP, DIR_SOUTH)
+    assert orientation_bias_dir(ov) == DIR_SOUTH.to_i8()
+    assert orientation_behind_dir(ov) == DIR_DOWN
+    assert deterministic_initial_front(true, DIR_NONE, DIR_EAST) == DIR_WEST
+    assert deterministic_initial_front(true, DIR_NORTH, DIR_NORTH) == DIR_NORTH
+    assert deterministic_initial_front(false, DIR_NONE, DIR_EAST) == DIR_EAST
+}
+
+// ---------------------------------------------------------------------------
+// 2. UpdateOrder: all 4 modes x 4 forwards (384 entries)
+// ---------------------------------------------------------------------------
+
+test "update_order_all_modes_and_ids" {
+    let all: [UpdateOrder; 4] = update_order_all()
+    assert update_order_id(all[0u64]) == "horizontal_first_outward"
+    assert update_order_id(all[1u64]) == "horizontal_first_inward"
+    assert update_order_id(all[2u64]) == "vertical_first_outward"
+    assert update_order_id(all[3u64]) == "vertical_first_inward"
+
+    assert update_order_by_id("HORIZONTAL_FIRST_OUTWARD") == .Some(.HorizontalFirstOutward)
+    assert update_order_by_id("Horizontal_First_Inward") == .Some(.HorizontalFirstInward)
+    assert update_order_by_id("vertical_first_outward") == .Some(.VerticalFirstOutward)
+    assert update_order_by_id("VERTICAL_first_INWARD") == .Some(.VerticalFirstInward)
+    assert update_order_by_id("bogus") == .None
+    assert update_order_by_id("") == .None
+    assert update_order_from_ordinal(4u8) == .None
+
+    let oi: u64 = 0u64
+    while oi < 4u64 {
+        let ord: UpdateOrder = all[oi]
+        assert update_order_from_ordinal(update_order_to_ordinal(ord)) == .Some(ord)
+        let fwd: u8 = 0u8
+        while fwd < 4u8 {
+            let steps: [NeighborStep; 24] = neighbor_steps(ord, fwd)
+            let offs: Vec<BlockPos3> = Vec.with_capacity<BlockPos3>(24u64)
+            let i: u64 = 0u64
+            while i < 24u64 {
+                let st: NeighborStep = steps[i]
+                let p1: BlockPos3 = pos_offset(pos3(0i32, 0i32, 0i32), st.first)
+                let p: BlockPos3 = if st.second == DIR_NONE { p1 } else { pos_offset(p1, st.second) }
+                let md: i32 = abs_i32(p.x) + abs_i32(p.y) + abs_i32(p.z)
+                assert md == 1i32 || md == 2i32
+                // Uniqueness across all 24 entries.
+                let j: u64 = 0u64
+                while j < offs.len() {
+                    assert offs[j] != p
+                    j += 1u64
+                }
+                offs.push(p)
+                i += 1u64
+            }
+            // Opposite-pair symmetry: every (2k, 2k+1) pair is negated.
+            let k: u64 = 0u64
+            while k < 24u64 {
+                let a: BlockPos3 = offs[k]
+                let b: BlockPos3 = offs[k + 1u64]
+                assert a.x == -b.x && a.y == -b.y && a.z == -b.z
+                k += 2u64
+            }
+            // Verify direct/far group placement and horizontal/vertical priority.
+            let first_md: i32 = abs_i32(offs[0u64].x) + abs_i32(offs[0u64].y) + abs_i32(offs[0u64].z)
+            let last_md: i32 = abs_i32(offs[23u64].x) + abs_i32(offs[23u64].y) + abs_i32(offs[23u64].z)
+            if ord == .HorizontalFirstOutward || ord == .VerticalFirstOutward {
+                assert first_md == 1i32 && last_md == 2i32
+            } else {
+                assert first_md == 2i32 && last_md == 1i32
+            }
+            if ord == .HorizontalFirstOutward {
+                assert offs[0u64] == pos_offset(pos3(0i32, 0i32, 0i32), fwd)
+                assert offs[4u64] == pos3(0i32, -1i32, 0i32)
+                // First diagonal is (front, right) -> y == 0.
+                assert offs[6u64].y == 0i32
+            } else if ord == .VerticalFirstOutward {
+                assert offs[0u64] == pos3(0i32, -1i32, 0i32)
+                assert offs[2u64] == pos_offset(pos3(0i32, 0i32, 0i32), fwd)
+                // First diagonal is (below, front) -> y == -1.
+                assert offs[6u64].y == -1i32
+                // Horizontal diagonals are at 14..18.
+                assert offs[14u64].y == 0i32
+            }
+            fwd += 1u8
+        }
+        oi += 1u64
+    }
+    // When forward == WEST, HORIZONTAL_FIRST direct matches vanilla SHAPE_UPDATE_ORDER.
+    assert direct_neighbors(.HorizontalFirstOutward, DIR_WEST) == SHAPE_UPDATE_ORDER
+    assert direct_neighbors(.VerticalFirstOutward, DIR_WEST) == [DIR_DOWN, DIR_UP, DIR_WEST, DIR_EAST, DIR_NORTH, DIR_SOUTH]
+}
+
+// ---------------------------------------------------------------------------
+// 3. PosMap, PriorityQueue, SimpleQueue, and RWE1 codecs
+// ---------------------------------------------------------------------------
+
+test "pos_map_collisions_remove_and_epoch_wrap" {
+    let m: PosMap = pos_map_with_capacity(64u64)
+    let i: u32 = 0u32
+    while i < 200u32 {
+        let k: u64 = pack_pos(i.to_i32() - 100i32, (i % 16u32).to_i32() - 8i32, (i * 7u32).to_i32() - 500i32)
+        assert pos_map_insert(mut m, k, i * 3u32) == POS_MAP_NONE
+        i += 1u32
+    }
+    assert pos_map_len(m) == 200u64
+    // Remove every even entry (exercises backward-shift across probe clusters).
+    let r: u32 = 0u32
+    while r < 200u32 {
+        let k: u64 = pack_pos(r.to_i32() - 100i32, (r % 16u32).to_i32() - 8i32, (r * 7u32).to_i32() - 500i32)
+        assert pos_map_remove(mut m, k) == r * 3u32
+        assert pos_map_remove(mut m, k) == POS_MAP_NONE
+        r += 2u32
+    }
+    assert pos_map_len(m) == 100u64
+    let c: u32 = 0u32
+    while c < 200u32 {
+        let k: u64 = pack_pos(c.to_i32() - 100i32, (c % 16u32).to_i32() - 8i32, (c * 7u32).to_i32() - 500i32)
+        if (c % 2u32) == 0u32 {
+            assert pos_map_get(m, k) == POS_MAP_NONE
+        } else {
+            assert pos_map_get(m, k) == c * 3u32
+        }
+        c += 1u32
+    }
+    // In-place overwrite + epoch wrap-around.
+    pos_map_clear(mut m)
+    assert pos_map_is_empty(m)
+    pos_map_set_epoch_for_test(mut m, 0xFFFF_FFFFu32)
+    assert pos_map_insert(mut m, 42u64, 7u32) == POS_MAP_NONE
+    assert pos_map_insert(mut m, 42u64, 9u32) == 7u32
+    assert pos_map_get(m, 42u64) == 9u32
+    pos_map_clear(mut m)
+    assert pos_map_get(m, 42u64) == POS_MAP_NONE
+    assert pos_map_insert(mut m, 42u64, 11u32) == POS_MAP_NONE
+    assert pos_map_get(m, 42u64) == 11u32
+}
+
+test "priority_queue_and_simple_queue_exact_semantics" {
+    let pq: PriorityQueue = pq_new()
+    let prevs: Vec<u32> = Vec.filled<u32>(16u64, NO_NODE)
+    let nexts: Vec<u32> = Vec.filled<u32>(16u64, NO_NODE)
+    let prios: Vec<i8> = Vec.filled<i8>(16u64, 0i8)
+
+    assert pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 0u32, 5i8)
+    assert pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 1u32, 15i8)
+    assert pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 2u32, 5i8)
+    assert pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 3u32, 10i8)
+    assert pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 4u32, 0i8)
+    // Same priority is a no-op (keeps FIFO position).
+    assert !pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 0u32, 5i8)
+    // Move node 4 up to 10 (behind node 3), move node 1 down to 5 (behind 0 and 2).
+    assert pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 4u32, 10i8)
+    assert pq_offer_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), mut prios.view_of_mut(), 1u32, 5i8)
+    assert pq.size == 5u32
+
+    let order: [u32; 5] = [3u32, 4u32, 0u32, 2u32, 1u32]
+    let i: u64 = 0u64
+    while i < 5u64 {
+        let got: u32 = pq_poll_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), prios.view_of())
+        assert got == order[i]
+        i += 1u64
+    }
+    assert pq_is_empty(pq)
+    assert pq_poll_raw(mut pq, mut prevs.view_of_mut(), mut nexts.view_of_mut(), prios.view_of()) == NO_NODE
+
+    // SimpleQueue live-append traversal.
+    let sq: SimpleQueue = sq_new()
+    let nw: Vec<u32> = Vec.filled<u32>(8u64, NO_WIRE)
+    sq_offer(mut sq, mut nw.view_of_mut(), 0u32)
+    let seen: Vec<u32> = Vec.new<u32>()
+    let cur: u32 = sq.head
+    while cur != NO_WIRE {
+        seen.push(cur)
+        if cur < 4u32 {
+            sq_offer(mut sq, mut nw.view_of_mut(), cur + 1u32)
+        }
+        cur = nw[cur.to_u64()]
+    }
+    assert seen.len() == 5u64 && sq.size == 5u32
+    let j: u32 = 0u32
+    while j < 5u32 {
+        assert sq_poll(mut sq, mut nw.view_of_mut()) == j
+        j += 1u32
+    }
+    assert sq_is_empty(sq)
+}
+
+test "rwe1_cell_and_wire_op_codec_roundtrip" {
+    let rng: u64 = 0xA17E_2026_CAFE_0001u64
+    let cbuf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let obuf: Vec<u8> = Vec.filled<u8>(24u64, 0u8)
+    let i: u64 = 0u64
+    while i < 128u64 {
+        let r1: u64 = rng_next(mut rng)
+        let r2: u64 = rng_next(mut rng)
+        let cell: RedstoneCell = RedstoneCell {
+            flags: (r1 & 0x7Fu64).to_u8(),
+            power: ((r1 >> 8u64) & 0x0Fu64).to_u8(),
+            weak_packed: ((r1 >> 16u64) & 0x00FF_FFFFu64).to_u32(),
+            strong_packed: (r2 & 0x00FF_FFFFu64).to_u32(),
+            state_id: 0u32,
+        }
+        assert encode_cell_8b(cell, mut cbuf, 0u64)
+        assert !encode_cell_8b(cell, mut cbuf, 1u64)
+        assert decode_cell_8b(cbuf, 0u64) == .Some(cell)
+        assert decode_cell_8b(cbuf, 1u64) == .None
+
+        let kind: u8 = ((i % 4u64) + 1u64).to_u8()
+        let dir: u8 = if kind == WIRE_OP_SHAPE_UPDATE { (i % 6u64).to_u8() } else { DIR_NONE }
+        let px: i32 = ((r1 % 50_000_000u64).to_i64() - 25_000_000i64).to_i32()
+        let py: i32 = ((r2 % 384u64).to_i64() - 64i64).to_i32()
+        let pz: i32 = (((r2 >> 12u64) % 50_000_000u64).to_i64() - 25_000_000i64).to_i32()
+        let op: WireOp = WireOp {
+            kind,
+            flags: (r1 & 3u64).to_u8(),
+            power: ((r2 >> 4u64) & 0x0Fu64).to_u8(),
+            dir,
+            pos: pos3(px, py, pz),
+            wire_pos: pos3(px + 1i32, py, pz - 1i32),
+            wire_state_id: ((r1 >> 32u64) & 0xFFFF_FFFFu64).to_u32(),
+        }
+        assert encode_wire_op_24b(op, mut obuf.view_of_mut(), 0u64)
+        assert !encode_wire_op_24b(op, mut obuf.view_of_mut(), 1u64)
+        assert decode_wire_op_24b(obuf.view_of(), 0u64) == .Some(op)
+        i += 1u64
+    }
+    // Reject invalid kind and invalid SHAPE_UPDATE dir.
+    obuf[0u64] = 0u8
+    assert decode_wire_op_24b(obuf.view_of(), 0u64) == .None
+    obuf[0u64] = 5u8
+    assert decode_wire_op_24b(obuf.view_of(), 0u64) == .None
+    obuf[0u64] = WIRE_OP_SHAPE_UPDATE
+    obuf[3u64] = 6u8
+    assert decode_wire_op_24b(obuf.view_of(), 0u64) == .None
+}
+
+// ---------------------------------------------------------------------------
+// 4. Straight 15-block line & 2D 31x31 grid
+// ---------------------------------------------------------------------------
+
+test "wire_straight_line_on_off_and_partial_source" {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    let x: i32 = 0i32
+    while x < 18i32 {
+        sim_world_set(mut w, pos3(x, 63i32, 0i32), sb_stone())
+        sim_world_set(mut w, pos3(x, 64i32, 0i32), sb_wire_shape(0u8, SHAPE_EW))
+        x += 1i32
+    }
+    // Power from comparator at x=-1 outputting 15 east.
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_COMPARATOR, 15u8, DIR_EAST))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 4096u64)
+    // Exactly 15 wires change (15..=1); wires 15..17 remain 0.
+    assert w.set_count == 15u64
+    let i: i32 = 0i32
+    while i < 18i32 {
+        let exp: i8 = if i < 15i32 { (15i32 - i).to_i8() } else { 0i8 }
+        assert sim_world_wire_power(w, pos3(i, 64i32, 0i32)) == exp
+        // Shape preserved.
+        assert sim_world_get(w, pos3(i, 64i32, 0i32)).aux == SHAPE_EW
+        i += 1i32
+    }
+    assert_matches_oracle(w, true)
+
+    // Drop source to 7: all 15 previously powered wires update once.
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_COMPARATOR, 7u8, DIR_EAST))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 4096u64)
+    assert w.set_count == 15u64
+    assert_matches_oracle(w, true)
+
+    // Turn off completely: 7 wires drop to 0, each set once.
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_COMPARATOR, 0u8, DIR_EAST))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 4096u64)
+    assert w.set_count == 7u64
+    assert_matches_oracle(w, true)
+
+    // No-op update emits zero ops and leaves pools empty.
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 4096u64)
+    assert w.set_count == 0u64 && w.shape_count == 0u64 && w.neighbor_count == 0u64
+    assert !wire_handler_is_updating(h) && wire_handler_active_nodes(h) == 0u64
+}
+
+test "wire_2d_31x31_grid_single_write_per_wire_and_no_air_or_wire_updates" {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    let x: i32 = -15i32
+    while x <= 15i32 {
+        let z: i32 = -15i32
+        while z <= 15i32 {
+            sim_world_set(mut w, pos3(x, 63i32, z), sb_stone())
+            sim_world_set(mut w, pos3(x, 64i32, z), sb_wire(0u8))
+            z += 1i32
+        }
+        x += 1i32
+    }
+    // Strongly power center stone (0,63,0) via lever underneath at (0,62,0) attached UP.
+    sim_world_set(mut w, pos3(0i32, 62i32, 0i32), sb(BK_LEVER, 1u8, DIR_UP))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 16384u64)
+
+    // Count of cells with |dx| + |dz| <= 14 is 14^2 + 15^2 = 196 + 225 = 421.
+    assert w.set_count == 421u64
+    let cx: i32 = -15i32
+    while cx <= 15i32 {
+        let cz: i32 = -15i32
+        while cz <= 15i32 {
+            let md: i32 = abs_i32(cx) + abs_i32(cz)
+            let exp: i8 = if md < 15i32 { (15i32 - md).to_i8() } else { 0i8 }
+            assert sim_world_wire_power(w, pos3(cx, 64i32, cz)) == exp
+            cz += 1i32
+        }
+        cx += 1i32
+    }
+    // Verify zero shape/neighbor updates were sent to air or to wires.
+    let ti: u64 = 0u64
+    while ti < w.trace.len() {
+        let op: WireOp = w.trace[ti]
+        if op.kind == WIRE_OP_SHAPE_UPDATE || op.kind == WIRE_OP_NEIGHBOR_CHANGED {
+            let tb: SimBlock = sim_world_get(w, op.pos)
+            assert tb.kind != BK_AIR && tb.kind != BK_WIRE
+        }
+        ti += 1u64
+    }
+
+    // Turn off: every one of the 421 powered wires is written exactly once!
+    sim_world_set(mut w, pos3(0i32, 62i32, 0i32), sb(BK_LEVER, 0u8, DIR_UP))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 16384u64)
+    assert w.set_count == 421u64
+    assert_matches_oracle(w, true)
+
+    // Power all 4 corners simultaneously and verify overlap + single-corner decay.
+    let corners: [BlockPos3; 4] = [
+        pos3(-15i32, 62i32, -15i32),
+        pos3(15i32, 62i32, -15i32),
+        pos3(-15i32, 62i32, 15i32),
+        pos3(15i32, 62i32, 15i32),
+    ]
+    let ci: u64 = 0u64
+    while ci < 4u64 {
+        sim_world_set(mut w, corners[ci], sb(BK_LEVER, 1u8, DIR_UP))
+        let wp: BlockPos3 = pos3(corners[ci].x, 64i32, corners[ci].z)
+        assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, wp, orientation_none(), 16384u64)
+        ci += 1u64
+    }
+    assert_matches_oracle(w, true)
+    sim_world_set(mut w, corners[0u64], sb(BK_LEVER, 0u8, DIR_UP))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(-15i32, 64i32, -15i32), orientation_none(), 16384u64)
+    assert_matches_oracle(w, true)
+}
+
+// ---------------------------------------------------------------------------
+// 5. 3D staircase, one-way vertical (slab/glass/glowstone/hopper), solid cutoff
+// ---------------------------------------------------------------------------
+
+test "wire_3d_staircase_one_way_vertical_and_cutoff" {
+    // Bidirectional solid staircase (6 steps).
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    let s: i32 = 0i32
+    while s < 6i32 {
+        sim_world_set(mut w, pos3(s, 63i32 + s, 0i32), sb_stone())
+        sim_world_set(mut w, pos3(s, 64i32 + s, 0i32), sb_wire(0u8))
+        s += 1i32
+    }
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 512u64)
+    assert sim_world_wire_power(w, pos3(5i32, 69i32, 0i32)) == 10i8
+    assert_matches_oracle(w, true)
+
+    // Solid block cutoff above step 2 at (2, 67, 0) blocks 2 -> 3.
+    sim_world_set(mut w, pos3(2i32, 67i32, 0i32), sb_stone())
+    sim_notify_wires_around(mut h, mut w, .HorizontalFirstOutward, pos3(2i32, 67i32, 0i32), 512u64)
+    assert sim_world_wire_power(w, pos3(2i32, 66i32, 0i32)) == 13i8
+    assert sim_world_wire_power(w, pos3(3i32, 67i32, 0i32)) == 0i8
+    assert sim_world_wire_power(w, pos3(5i32, 69i32, 0i32)) == 0i8
+    assert_matches_oracle(w, true)
+
+    // Replace cutoff with glass: does NOT cut!
+    sim_world_set(mut w, pos3(2i32, 67i32, 0i32), sb(BK_GLASS, 0u8, 0u8))
+    sim_notify_wires_around(mut h, mut w, .HorizontalFirstOutward, pos3(2i32, 67i32, 0i32), 512u64)
+    assert sim_world_wire_power(w, pos3(5i32, 69i32, 0i32)) == 10i8
+
+    // Power from top down on solid staircase.
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb_air())
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 512u64)
+    sim_world_set(mut w, pos3(6i32, 69i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(5i32, 69i32, 0i32), orientation_none(), 512u64)
+    assert sim_world_wire_power(w, pos3(0i32, 64i32, 0i32)) == 10i8
+    assert_matches_oracle(w, true)
+
+    // One-way vertical test for TopSlab, Glass, Glowstone, Hopper.
+    let kinds: [u8; 4] = [BK_TOP_SLAB, BK_GLASS, BK_GLOWSTONE, BK_HOPPER]
+    let ki: u64 = 0u64
+    while ki < 4u64 {
+        let w2: SimWireWorld = sim_world_new()
+        let h2: WireHandler = wire_handler_new()
+        sim_world_set(mut w2, pos3(0i32, 63i32, 0i32), sb_stone())
+        sim_world_set(mut w2, pos3(0i32, 64i32, 0i32), sb_wire(0u8))
+        sim_world_set(mut w2, pos3(1i32, 64i32, 0i32), sb(kinds[ki], 0u8, 0u8))
+        sim_world_set(mut w2, pos3(1i32, 65i32, 0i32), sb_wire(0u8))
+        sim_world_set(mut w2, pos3(2i32, 65i32, 0i32), sb(kinds[ki], 0u8, 0u8))
+        sim_world_set(mut w2, pos3(2i32, 66i32, 0i32), sb_wire(0u8))
+
+        // Upward succeeds.
+        sim_world_set(mut w2, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+        assert sim_update_wire(mut h2, mut w2, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 128u64)
+        assert sim_world_wire_power(w2, pos3(0i32, 64i32, 0i32)) == 15i8
+        assert sim_world_wire_power(w2, pos3(1i32, 65i32, 0i32)) == 14i8
+        assert sim_world_wire_power(w2, pos3(2i32, 66i32, 0i32)) == 13i8
+        assert_matches_oracle(w2, true)
+
+        // Remove bottom source, power top: downward is blocked!
+        sim_world_set(mut w2, pos3(-1i32, 64i32, 0i32), sb_air())
+        assert sim_update_wire(mut h2, mut w2, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 128u64)
+        sim_world_set(mut w2, pos3(3i32, 66i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+        assert sim_update_wire(mut h2, mut w2, .HorizontalFirstOutward, pos3(2i32, 66i32, 0i32), orientation_none(), 128u64)
+        assert sim_world_wire_power(w2, pos3(2i32, 66i32, 0i32)) == 15i8
+        assert sim_world_wire_power(w2, pos3(1i32, 65i32, 0i32)) == 0i8
+        assert sim_world_wire_power(w2, pos3(0i32, 64i32, 0i32)) == 0i8
+        assert_matches_oracle(w2, true)
+        ki += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. All redstone signal sources (incl. TargetBlock dual conductor+source)
+//    & cross/dot/redirect + 4-way lever findRootsAround + multi-source decay
+// ---------------------------------------------------------------------------
+
+test "wire_components_target_block_and_multi_source_overlap" {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+
+    // Redstone block: weak 15 directly, does NOT strongly power stone.
+    sim_world_set(mut w, pos3(0i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    sim_world_set(mut w, pos3(1i32, 64i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(2i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(2i32, 64i32, 0i32), sb_wire_shape(0u8, SHAPE_DOT))
+    sim_world_set(mut w, pos3(-1i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb_wire_shape(0u8, SHAPE_DOT))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(2i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(-1i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(w, pos3(2i32, 64i32, 0i32)) == 0i8
+    assert sim_world_wire_power(w, pos3(-1i32, 64i32, 0i32)) == 15i8
+    assert sim_world_get(w, pos3(-1i32, 64i32, 0i32)).aux == SHAPE_DOT
+
+    // Repeater, Comparator, Observer strongly power a conductor in front, NOT sides/back.
+    sim_world_set(mut w, pos3(10i32, 64i32, 0i32), sb(BK_REPEATER, 1u8, DIR_EAST))
+    sim_world_set(mut w, pos3(11i32, 64i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(12i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(12i32, 64i32, 0i32), sb_wire(0u8))
+    sim_world_set(mut w, pos3(10i32, 63i32, 1i32), sb_stone())
+    sim_world_set(mut w, pos3(10i32, 64i32, 1i32), sb_wire(0u8))
+    sim_notify_wires_around(mut h, mut w, .HorizontalFirstOutward, pos3(10i32, 64i32, 0i32), 64u64)
+    assert sim_world_wire_power(w, pos3(12i32, 64i32, 0i32)) == 15i8
+    assert sim_world_wire_power(w, pos3(10i32, 64i32, 1i32)) == 0i8
+
+    // TargetBlock: own weak signal 6, AND conducts strong 11 from comparator through it!
+    sim_world_set(mut w, pos3(20i32, 64i32, 0i32), sb(BK_TARGET, 6u8, 0u8))
+    sim_world_set(mut w, pos3(21i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(21i32, 64i32, 0i32), sb_wire(0u8))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(21i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(w, pos3(21i32, 64i32, 0i32)) == 6i8
+    sim_world_set(mut w, pos3(19i32, 64i32, 0i32), sb(BK_COMPARATOR, 11u8, DIR_EAST))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(21i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(w, pos3(21i32, 64i32, 0i32)) == 11i8
+    // Drop comparator to 3 -> TargetBlock's own 6 wins!
+    sim_world_set(mut w, pos3(19i32, 64i32, 0i32), sb(BK_COMPARATOR, 3u8, DIR_EAST))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(21i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(w, pos3(21i32, 64i32, 0i32)) == 6i8
+
+    // Redstone torch: strongly powers block directly above, NOT side block, NOT attached side.
+    sim_world_set(mut w, pos3(30i32, 64i32, 0i32), sb(BK_TORCH, 1u8, DIR_DOWN))
+    sim_world_set(mut w, pos3(30i32, 65i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(30i32, 66i32, 0i32), sb_wire(0u8))
+    sim_world_set(mut w, pos3(31i32, 64i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(32i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(32i32, 64i32, 0i32), sb_wire(0u8))
+    sim_notify_wires_around(mut h, mut w, .HorizontalFirstOutward, pos3(30i32, 64i32, 0i32), 64u64)
+    assert sim_world_wire_power(w, pos3(30i32, 66i32, 0i32)) == 15i8
+    assert sim_world_wire_power(w, pos3(32i32, 64i32, 0i32)) == 0i8
+
+    // Observer emitting north into wire.
+    sim_world_set(mut w, pos3(40i32, 64i32, 0i32), sb(BK_OBSERVER, 1u8, DIR_NORTH))
+    sim_world_set(mut w, pos3(40i32, 63i32, -1i32), sb_stone())
+    sim_world_set(mut w, pos3(40i32, 64i32, -1i32), sb_wire(0u8))
+    sim_world_set(mut w, pos3(40i32, 63i32, 1i32), sb_stone())
+    sim_world_set(mut w, pos3(40i32, 64i32, 1i32), sb_wire(0u8))
+    sim_notify_wires_around(mut h, mut w, .HorizontalFirstOutward, pos3(40i32, 64i32, 0i32), 64u64)
+    assert sim_world_wire_power(w, pos3(40i32, 64i32, -1i32)) == 15i8
+    assert sim_world_wire_power(w, pos3(40i32, 64i32, 1i32)) == 0i8
+
+    // Diamond around a lever (upstream `findRoots` javadoc example): single `onWireUpdated`
+    // on ONE adjacent wire discovers all 4 roots and powers/unpowers all 12 wires at once!
+    let wd: SimWireWorld = sim_world_new()
+    let hd: WireHandler = wire_handler_new()
+    let dx: i32 = -2i32
+    while dx <= 2i32 {
+        let dz: i32 = -2i32
+        while dz <= 2i32 {
+            let md: i32 = abs_i32(dx) + abs_i32(dz)
+            if md <= 2i32 {
+                sim_world_set(mut wd, pos3(dx, 63i32, dz), sb_stone())
+                if md > 0i32 {
+                    sim_world_set(mut wd, pos3(dx, 64i32, dz), sb_wire(0u8))
+                }
+            }
+            dz += 1i32
+        }
+        dx += 1i32
+    }
+    sim_world_set(mut wd, pos3(0i32, 64i32, 0i32), sb(BK_LEVER, 1u8, DIR_DOWN))
+    sim_world_clear_counters(mut wd)
+    // Only notify the east wire with orientation pointing east (behind = west = lever).
+    assert sim_update_wire(mut hd, mut wd, .HorizontalFirstOutward, pos3(1i32, 64i32, 0i32), orientation_of(DIR_EAST, DIR_UP), 512u64)
+    assert wd.set_count == 12u64
+    assert_matches_oracle(wd, true)
+
+    // Turn lever off, notify ONLY east wire without orientation -> all 12 depower in ONE pass!
+    sim_world_set(mut wd, pos3(0i32, 64i32, 0i32), sb(BK_LEVER, 0u8, DIR_DOWN))
+    sim_world_clear_counters(mut wd)
+    assert sim_update_wire(mut hd, mut wd, .HorizontalFirstOutward, pos3(1i32, 64i32, 0i32), orientation_none(), 512u64)
+    assert wd.set_count == 12u64
+    assert_matches_oracle(wd, true)
+
+    // Overlapping 15 + 10 line: turning off 15 decays smoothly to 10's gradient.
+    let wo: SimWireWorld = sim_world_new()
+    let ho: WireHandler = wire_handler_new()
+    let lx: i32 = 0i32
+    while lx < 10i32 {
+        sim_world_set(mut wo, pos3(lx, 63i32, 0i32), sb_stone())
+        sim_world_set(mut wo, pos3(lx, 64i32, 0i32), sb_wire(0u8))
+        lx += 1i32
+    }
+    sim_world_set(mut wo, pos3(-1i32, 64i32, 0i32), sb(BK_COMPARATOR, 15u8, DIR_EAST))
+    sim_world_set(mut wo, pos3(10i32, 64i32, 0i32), sb(BK_COMPARATOR, 10u8, DIR_WEST))
+    assert sim_update_wire(mut ho, mut wo, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 256u64)
+    assert sim_update_wire(mut ho, mut wo, .HorizontalFirstOutward, pos3(9i32, 64i32, 0i32), orientation_none(), 256u64)
+    assert_matches_oracle(wo, true)
+    sim_world_set(mut wo, pos3(-1i32, 64i32, 0i32), sb(BK_COMPARATOR, 0u8, DIR_EAST))
+    assert sim_update_wire(mut ho, mut wo, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 256u64)
+    assert_matches_oracle(wo, true)
+    assert sim_world_wire_power(wo, pos3(0i32, 64i32, 0i32)) == 1i8
+    assert sim_world_wire_power(wo, pos3(9i32, 64i32, 0i32)) == 10i8
+}
+
+// ---------------------------------------------------------------------------
+// 7. Wire place/remove mid-network, shouldBreak, and setWireState noop
+// ---------------------------------------------------------------------------
+
+test "wire_place_remove_mid_network_should_break_and_noop" {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    let x: i32 = 0i32
+    while x < 8i32 {
+        sim_world_set(mut w, pos3(x, 63i32, 0i32), sb_stone())
+        if x != 3i32 {
+            sim_world_set(mut w, pos3(x, 64i32, 0i32), sb_wire(0u8))
+        }
+        x += 1i32
+    }
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 256u64)
+    assert sim_world_wire_power(w, pos3(2i32, 64i32, 0i32)) == 13i8
+    assert sim_world_wire_power(w, pos3(4i32, 64i32, 0i32)) == 0i8
+
+    // Place wire at x=3 to bridge the two halves (sets WIRE_OP_FLAG_ADDED).
+    sim_world_clear_counters(mut w)
+    sim_place_wire(mut h, mut w, .HorizontalFirstOutward, pos3(3i32, 64i32, 0i32), SHAPE_EW, 256u64)
+    assert w.added_shape_count == 1u64
+    assert sim_world_wire_power(w, pos3(3i32, 64i32, 0i32)) == 12i8
+    assert sim_world_wire_power(w, pos3(7i32, 64i32, 0i32)) == 8i8
+    assert_matches_oracle(w, true)
+
+    // Remove wire at x=3 to split the line again.
+    sim_remove_wire(mut h, mut w, .HorizontalFirstOutward, pos3(3i32, 64i32, 0i32), 256u64)
+    assert sim_world_wire_power(w, pos3(2i32, 64i32, 0i32)) == 13i8
+    assert sim_world_wire_power(w, pos3(4i32, 64i32, 0i32)) == 0i8
+    assert sim_world_wire_power(w, pos3(7i32, 64i32, 0i32)) == 0i8
+    assert_matches_oracle(w, true)
+
+    // Re-bridge, then replace supporting block at (3,63,0) with bottom slab -> shouldBreak!
+    sim_place_wire(mut h, mut w, .HorizontalFirstOutward, pos3(3i32, 64i32, 0i32), SHAPE_EW, 256u64)
+    sim_world_set(mut w, pos3(3i32, 63i32, 0i32), sb(BK_BOT_SLAB, 0u8, 0u8))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(3i32, 64i32, 0i32), orientation_none(), 256u64)
+    assert w.break_count == 1u64
+    assert w.drops.len() == 1u64 && w.drops[0u64] == pos3(3i32, 64i32, 0i32)
+    assert sim_world_get(w, pos3(3i32, 64i32, 0i32)).kind == BK_AIR
+    assert sim_world_wire_power(w, pos3(4i32, 64i32, 0i32)) == 0i8
+    assert sim_world_wire_power(w, pos3(7i32, 64i32, 0i32)) == 0i8
+    assert_matches_oracle(w, true)
+
+    // `on_wire_updated` on a non-wire returns false without leaving stale state.
+    assert !sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(3i32, 64i32, 0i32), orientation_none(), 256u64)
+    assert !wire_handler_is_updating(h) && wire_handler_active_nodes(h) == 0u64
+
+    // `SET_POWER` returning false skips `queueNeighbors` and `updateNeighborShapes` for that wire.
+    let wn: SimWireWorld = sim_world_new()
+    let hn: WireHandler = wire_handler_new()
+    sim_world_set(mut wn, pos3(0i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut wn, pos3(0i32, 64i32, 0i32), sb_wire(0u8))
+    sim_world_set(mut wn, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    wn.force_noop_pos = .Some(pos3(0i32, 64i32, 0i32))
+    assert sim_update_wire(mut hn, mut wn, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert wn.set_noop_count == 1u64
+    assert wn.set_count == 0u64 && wn.shape_count == 0u64 && wn.neighbor_count == 0u64
+    assert !wire_handler_is_updating(hn)
+}
+
+// ---------------------------------------------------------------------------
+// 8. Exact 4 UpdateOrder modes on a single wire surrounded by 24 lamps
+// ---------------------------------------------------------------------------
+
+test "wire_all_four_update_orders_exact_24_neighbor_sequence" {
+    let orders: [UpdateOrder; 4] = update_order_all()
+    let oi: u64 = 0u64
+    while oi < 4u64 {
+        let ord: UpdateOrder = orders[oi]
+        let w: SimWireWorld = sim_world_new()
+        let h: WireHandler = wire_handler_new()
+        let dx: i32 = -2i32
+        while dx <= 2i32 {
+            let dy: i32 = -2i32
+            while dy <= 2i32 {
+                let dz: i32 = -2i32
+                while dz <= 2i32 {
+                    let md: i32 = abs_i32(dx) + abs_i32(dy) + abs_i32(dz)
+                    if md >= 1i32 && md <= 2i32 {
+                        sim_world_set(mut w, pos3(dx, 64i32 + dy, dz), sb(BK_LAMP, 0u8, 0u8))
+                    }
+                    dz += 1i32
+                }
+                dy += 1i32
+            }
+            dx += 1i32
+        }
+        // Put redstone block at (-1,64,0) (west) and orient east (forward = EAST).
+        sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+        sim_world_set(mut w, pos3(0i32, 64i32, 0i32), sb_wire(0u8))
+        sim_world_clear_counters(mut w)
+        assert sim_update_wire(mut h, mut w, ord, pos3(0i32, 64i32, 0i32), orientation_of(DIR_EAST, DIR_UP), 128u64)
+
+        assert w.set_count == 1u64
+        assert w.shape_count == 6u64
+        assert w.neighbor_count == 24u64
+
+        // First op is SET_POWER, next 6 are SHAPE_UPDATE in SHAPE_UPDATE_ORDER,
+        // last 24 are NEIGHBOR_CHANGED in exact `neighbor_steps(ord, DIR_EAST)` order!
+        assert w.trace[0u64].kind == WIRE_OP_SET_POWER
+        let si: u64 = 0u64
+        while si < 6u64 {
+            let sop: WireOp = w.trace[1u64 + si]
+            assert sop.kind == WIRE_OP_SHAPE_UPDATE
+            assert sop.pos == pos_offset(pos3(0i32, 64i32, 0i32), SHAPE_UPDATE_ORDER[si])
+            assert sop.dir == dir_opposite(SHAPE_UPDATE_ORDER[si])
+            si += 1u64
+        }
+        let steps: [NeighborStep; 24] = neighbor_steps(ord, DIR_EAST)
+        let ni: u64 = 0u64
+        while ni < 24u64 {
+            let nop: WireOp = w.trace[7u64 + ni]
+            assert nop.kind == WIRE_OP_NEIGHBOR_CHANGED
+            let p1: BlockPos3 = pos_offset(pos3(0i32, 64i32, 0i32), steps[ni].first)
+            let exp: BlockPos3 = if steps[ni].second == DIR_NONE { p1 } else { pos_offset(p1, steps[ni].second) }
+            assert nop.pos == exp
+            ni += 1u64
+        }
+        oi += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Translation invariance (zero locationality) across 16 random 3D offsets
+// ---------------------------------------------------------------------------
+
+priv fn run_sample_circuit_at(origin: BlockPos3, order: UpdateOrder) -> Vec<WireOp> {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    // 5x5 grid with a 2-step staircase branch and surrounding lamps.
+    let x: i32 = 0i32
+    while x < 5i32 {
+        let z: i32 = 0i32
+        while z < 5i32 {
+            sim_world_set(mut w, pos3(origin.x + x, origin.y - 1i32, origin.z + z), sb_stone())
+            sim_world_set(mut w, pos3(origin.x + x, origin.y, origin.z + z), sb_wire(0u8))
+            z += 1i32
+        }
+        sim_world_set(mut w, pos3(origin.x + x, origin.y, origin.z - 1i32), sb(BK_LAMP, 0u8, 0u8))
+        sim_world_set(mut w, pos3(origin.x + x, origin.y, origin.z + 5i32), sb(BK_LAMP, 0u8, 0u8))
+        x += 1i32
+    }
+    sim_world_set(mut w, pos3(origin.x + 5i32, origin.y, origin.z + 2i32), sb_stone())
+    sim_world_set(mut w, pos3(origin.x + 5i32, origin.y + 1i32, origin.z + 2i32), sb_wire(0u8))
+    sim_world_set(mut w, pos3(origin.x + 6i32, origin.y + 1i32, origin.z + 2i32), sb(BK_LAMP, 0u8, 0u8))
+    // Power on, then off, recording full relative trace.
+    sim_world_set(mut w, pos3(origin.x - 1i32, origin.y, origin.z + 2i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, order, pos3(origin.x, origin.y, origin.z + 2i32), orientation_none(), 4096u64)
+    sim_world_set(mut w, pos3(origin.x - 1i32, origin.y, origin.z + 2i32), sb_air())
+    assert sim_update_wire(mut h, mut w, order, pos3(origin.x, origin.y, origin.z + 2i32), orientation_none(), 4096u64)
+
+    let rel: Vec<WireOp> = Vec.with_capacity<WireOp>(w.trace.len())
+    let i: u64 = 0u64
+    while i < w.trace.len() {
+        let op: WireOp = w.trace[i]
+        op.pos = pos3(op.pos.x - origin.x, op.pos.y - origin.y, op.pos.z - origin.z)
+        op.wire_pos = pos3(op.wire_pos.x - origin.x, op.wire_pos.y - origin.y, op.wire_pos.z - origin.z)
+        rel.push(op)
+        i += 1u64
+    }
+    rel
+}
+
+test "wire_translation_invariance_16_random_offsets_all_orders" {
+    let orders: [UpdateOrder; 4] = update_order_all()
+    let oi: u64 = 0u64
+    while oi < 4u64 {
+        let ord: UpdateOrder = orders[oi]
+        let base: Vec<WireOp> = run_sample_circuit_at(pos3(0i32, 64i32, 0i32), ord)
+        assert base.len() > 50u64
+        let rng: u64 = 0x1119_3000_0000_0001u64 + oi
+        let t: u64 = 0u64
+        while t < 16u64 {
+            let ox: i32 = (rng_range(mut rng, 50_000_000u64).to_i64() - 25_000_000i64).to_i32()
+            let oy: i32 = (rng_range(mut rng, 340u64).to_i64() - 50i64).to_i32()
+            let oz: i32 = (rng_range(mut rng, 50_000_000u64).to_i64() - 25_000_000i64).to_i32()
+            let got: Vec<WireOp> = run_sample_circuit_at(pos3(ox, oy, oz), ord)
+            assert got.len() == base.len()
+            let k: u64 = 0u64
+            while k < base.len() {
+                assert got[k] == base[k]
+                k += 1u64
+            }
+            t += 1u64
+        }
+        oi += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 10. Rotation symmetry (0, 90, 180, 270 deg CW around Y)
+// ---------------------------------------------------------------------------
+
+/// Rotates `(x, y, z)` clockwise around `+Y` (matching W->N->E->S: `(-1,0)->(0,-1)->(1,0)->(0,1)`).
+priv fn rot_cw_pos(p: BlockPos3, turns: u8) -> BlockPos3 {
+    let x: i32 = p.x
+    let z: i32 = p.z
+    let t: u8 = 0u8
+    while t < (turns & 3u8) {
+        let nx: i32 = -z
+        let nz: i32 = x
+        x = nx
+        z = nz
+        t += 1u8
+    }
+    pos3(x, p.y, z)
+}
+
+priv fn rot_cw_dir(d: u8, turns: u8) -> u8 {
+    if d < 4u8 { (d + turns) & 3u8 } else { d }
+}
+
+/// Runs a T-junction + staircase circuit rotated by `turns` CW quarter-turns and returns
+/// the un-rotated sequence of `SET_POWER` and `NEIGHBOR_CHANGED` ops.
+/// (Note: `SHAPE_UPDATE` intentionally uses vanilla's fixed `SHAPE_UPDATE_ORDER`.)
+priv fn run_rotated_circuit(turns: u8, order: UpdateOrder) -> Vec<WireOp> {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    let wire_pts: [BlockPos3; 7] = [
+        pos3(0i32, 64i32, 0i32),
+        pos3(1i32, 64i32, 0i32),
+        pos3(2i32, 64i32, 0i32),
+        pos3(2i32, 64i32, 1i32),
+        pos3(2i32, 64i32, -1i32),
+        pos3(3i32, 65i32, 0i32),
+        pos3(4i32, 66i32, 0i32),
+    ]
+    let i: u64 = 0u64
+    while i < 7u64 {
+        let rp: BlockPos3 = rot_cw_pos(wire_pts[i], turns)
+        sim_world_set(mut w, pos3(rp.x, rp.y - 1i32, rp.z), sb_stone())
+        sim_world_set(mut w, rp, sb_wire(0u8))
+        i += 1u64
+    }
+    let lamp_pts: [BlockPos3; 3] = [
+        pos3(2i32, 64i32, 2i32),
+        pos3(2i32, 64i32, -2i32),
+        pos3(5i32, 66i32, 0i32),
+    ]
+    let j: u64 = 0u64
+    while j < 3u64 {
+        sim_world_set(mut w, rot_cw_pos(lamp_pts[j], turns), sb(BK_LAMP, 0u8, 0u8))
+        j += 1u64
+    }
+    let src: BlockPos3 = rot_cw_pos(pos3(-1i32, 64i32, 0i32), turns)
+    sim_world_set(mut w, src, sb(BK_REPEATER, 1u8, rot_cw_dir(DIR_EAST, turns)))
+    sim_world_clear_counters(mut w)
+    let orient: WireOrientation = orientation_of(rot_cw_dir(DIR_EAST, turns), DIR_UP)
+    assert sim_update_wire(mut h, mut w, order, rot_cw_pos(pos3(0i32, 64i32, 0i32), turns), orient, 1024u64)
+
+    let inv: u8 = (4u8 - (turns & 3u8)) & 3u8
+    let out: Vec<WireOp> = Vec.new<WireOp>()
+    let k: u64 = 0u64
+    while k < w.trace.len() {
+        let op: WireOp = w.trace[k]
+        if op.kind == WIRE_OP_SET_POWER || op.kind == WIRE_OP_NEIGHBOR_CHANGED {
+            op.pos = rot_cw_pos(op.pos, inv)
+            op.wire_pos = rot_cw_pos(op.wire_pos, inv)
+            out.push(op)
+        }
+        k += 1u64
+    }
+    out
+}
+
+test "wire_rotation_symmetry_all_four_orders" {
+    let orders: [UpdateOrder; 4] = update_order_all()
+    let oi: u64 = 0u64
+    while oi < 4u64 {
+        let base: Vec<WireOp> = run_rotated_circuit(0u8, orders[oi])
+        assert base.len() > 15u64
+        let turns: u8 = 1u8
+        while turns < 4u8 {
+            let got: Vec<WireOp> = run_rotated_circuit(turns, orders[oi])
+            assert got.len() == base.len()
+            let k: u64 = 0u64
+            while k < base.len() {
+                assert got[k] == base[k]
+                k += 1u64
+            }
+            turns += 1u8
+        }
+        oi += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11. Synchronous re-entrancy & batched-vs-unbatched rollback equivalence
+// ---------------------------------------------------------------------------
+
+priv fn run_reentrant_scenario(batch_cap: u64) -> (Vec<WireOp>, Vec<i8>) {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    // Primary line A: x = 0..8, z = 0. Secondary line B: x = 0..6, z = 4.
+    let x: i32 = 0i32
+    while x < 8i32 {
+        sim_world_set(mut w, pos3(x, 63i32, 0i32), sb_stone())
+        sim_world_set(mut w, pos3(x, 64i32, 0i32), sb_wire(0u8))
+        x += 1i32
+    }
+    let bx: i32 = 0i32
+    while bx < 6i32 {
+        sim_world_set(mut w, pos3(bx, 63i32, 4i32), sb_stone())
+        sim_world_set(mut w, pos3(bx, 64i32, 4i32), sb_wire(0u8))
+        bx += 1i32
+    }
+    // Piston trigger at (2, 64, 1): on NEIGHBOR_CHANGED, powers line B at (-1,64,4)
+    // AND injects a second source (power 15) at the far end of line A (8,64,0)!
+    sim_world_set(mut w, pos3(2i32, 64i32, 1i32), sb(BK_PISTON, 0u8, 0u8))
+    w.reactions.push(SimReaction {
+        fired: false,
+        trigger_kind: WIRE_OP_NEIGHBOR_CHANGED,
+        trigger_pos: pos3(2i32, 64i32, 1i32),
+        edit_pos: pos3(-1i32, 64i32, 4i32),
+        edit_block: sb(BK_RS_BLOCK, 0u8, 0u8),
+        emit_ev_kind: WIRE_EV_UPDATED,
+        emit_ev_pos: pos3(0i32, 64i32, 4i32),
+        emit_ev_orient: orientation_of(DIR_EAST, DIR_UP),
+    })
+    w.reactions.push(SimReaction {
+        fired: false,
+        trigger_kind: WIRE_OP_NEIGHBOR_CHANGED,
+        trigger_pos: pos3(2i32, 64i32, 1i32),
+        edit_pos: pos3(8i32, 64i32, 0i32),
+        edit_block: sb(BK_RS_BLOCK, 0u8, 0u8),
+        emit_ev_kind: WIRE_EV_UPDATED,
+        emit_ev_pos: pos3(7i32, 64i32, 0i32),
+        emit_ev_orient: orientation_none(),
+    })
+    // Also a SHAPE_UPDATE trigger on stone (1, 63, 4) that breaks support under (4, 64, 4)!
+    w.reactions.push(SimReaction {
+        fired: false,
+        trigger_kind: WIRE_OP_SHAPE_UPDATE,
+        trigger_pos: pos3(1i32, 63i32, 4i32),
+        edit_pos: pos3(4i32, 63i32, 4i32),
+        edit_block: sb_air(),
+        emit_ev_kind: WIRE_EV_UPDATED,
+        emit_ev_pos: pos3(4i32, 64i32, 4i32),
+        emit_ev_orient: orientation_none(),
+    })
+
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), batch_cap)
+    assert h.stats.reentries >= 3u64
+    assert !wire_handler_is_updating(h)
+    assert_matches_oracle(w, true)
+
+    let powers: Vec<i8> = Vec.new<i8>()
+    let i: i32 = 0i32
+    while i < 8i32 {
+        powers.push(sim_world_wire_power(w, pos3(i, 64i32, 0i32)))
+        i += 1i32
+    }
+    let j: i32 = 0i32
+    while j < 6i32 {
+        powers.push(sim_world_wire_power(w, pos3(j, 64i32, 4i32)))
+        j += 1i32
+    }
+    (move w.trace, move powers)
+}
+
+test "wire_reentrancy_and_speculative_batch_rollback_equivalence" {
+    let (base_trace, base_powers): (Vec<WireOp>, Vec<i8>) = run_reentrant_scenario(1u64)
+    assert base_trace.len() > 20u64
+    let caps: [u64; 4] = [2u64, 4u64, 17u64, 4096u64]
+    let ci: u64 = 0u64
+    while ci < 4u64 {
+        let (tr, pw): (Vec<WireOp>, Vec<i8>) = run_reentrant_scenario(caps[ci])
+        assert pw.len() == base_powers.len()
+        let p: u64 = 0u64
+        while p < pw.len() {
+            assert pw[p] == base_powers[p]
+            p += 1u64
+        }
+        assert tr.len() == base_trace.len()
+        let k: u64 = 0u64
+        while k < tr.len() {
+            assert tr[k] == base_trace[k]
+            k += 1u64
+        }
+        ci += 1u64
+    }
+
+    // Verify lazy final commit (omitting trailing `commit_batch` when `has_more == false`)
+    // and `wire_handler_abort` recovery.
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    sim_world_set(mut w, pos3(0i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(0i32, 64i32, 0i32), sb_wire(0u8))
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    let c0: RedstoneCell = cell_cache_peek(w.cells, pos3(0i32, 64i32, 0i32))
+    assert wire_handler_on_updated(mut h, mut w.cells, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), c0, orientation_none(), false)
+    sim_pump(mut h, mut w, .HorizontalFirstOutward, 64u64, true)
+    assert wire_handler_has_active_batch(h)
+    assert sim_world_wire_power(w, pos3(0i32, 64i32, 0i32)) == 15i8
+    // Next top-level event lazily commits and runs cleanly!
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb_air())
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(w, pos3(0i32, 64i32, 0i32)) == 0i8
+    assert !wire_handler_has_active_batch(h) && !wire_handler_is_updating(h)
+
+    // Abort mid-update recovers cleanly.
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    let c1: RedstoneCell = cell_cache_peek(w.cells, pos3(0i32, 64i32, 0i32))
+    assert wire_handler_on_updated(mut h, mut w.cells, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), c1, orientation_none(), false)
+    assert wire_handler_is_updating(h)
+    wire_handler_abort(mut h)
+    assert !wire_handler_is_updating(h) && wire_handler_active_nodes(h) == 0u64
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(w, pos3(0i32, 64i32, 0i32)) == 15i8
+}
+
+// ---------------------------------------------------------------------------
+// 12. Randomized 3D differential fuzz test against fixed-point oracle
+// ---------------------------------------------------------------------------
+
+priv fn random_non_wire_block(mut rng: u64) -> SimBlock {
+    let pick: u64 = rng_range(mut rng, 14u64)
+    let dir4: u8 = rng_range(mut rng, 4u64).to_u8()
+    let on: u8 = rng_range(mut rng, 2u64).to_u8()
+    let pwr: u8 = rng_range(mut rng, 16u64).to_u8()
+    match pick {
+        0u64 => sb_air(),
+        1u64 => sb_stone(),
+        2u64 => sb_stone(),
+        3u64 => sb(BK_GLASS, 0u8, 0u8),
+        4u64 => sb(BK_GLOWSTONE, 0u8, 0u8),
+        5u64 => sb(BK_TOP_SLAB, 0u8, 0u8),
+        6u64 => sb(BK_BOT_SLAB, 0u8, 0u8),
+        7u64 => sb(BK_HOPPER, 0u8, 0u8),
+        8u64 => sb(BK_LEVER, on, DIR_DOWN),
+        9u64 => sb(BK_TORCH, on, DIR_DOWN),
+        10u64 => sb(BK_RS_BLOCK, 0u8, 0u8),
+        11u64 => sb(BK_REPEATER, on, dir4),
+        12u64 => sb(BK_COMPARATOR, pwr, dir4),
+        _ => sb(BK_TARGET, pwr, 0u8),
+    }
+}
+
+test "wire_randomized_3d_differential_fuzz_60_circuits" {
+    let rng: u64 = 0x50AC_E0A1_7E20_2601u64
+    let orders: [UpdateOrder; 4] = update_order_all()
+    let trial: u64 = 0u64
+    while trial < 60u64 {
+        let ord: UpdateOrder = orders[trial % 4u64]
+        let batch_cap: u64 = if (trial % 3u64) == 0u64 { 1u64 } else if (trial % 3u64) == 1u64 { 7u64 } else { 1024u64 }
+        let w: SimWireWorld = sim_world_new()
+        w.record_trace = false
+        w.record_drops = false
+        let h: WireHandler = wire_handler_new()
+
+        // Solid floor at y=60 in 6x6, random 3D mix at y=61..=63.
+        let x: i32 = 0i32
+        while x < 6i32 {
+            let z: i32 = 0i32
+            while z < 6i32 {
+                sim_world_set(mut w, pos3(x, 60i32, z), sb_stone())
+                z += 1i32
+            }
+            x += 1i32
+        }
+        let y: i32 = 61i32
+        while y <= 63i32 {
+            let gx: i32 = 0i32
+            while gx < 6i32 {
+                let gz: i32 = 0i32
+                while gz < 6i32 {
+                    let p: BlockPos3 = pos3(gx, y, gz)
+                    let below: SimBlock = sim_world_get(w, pos_offset(p, DIR_DOWN))
+                    let roll: u64 = rng_range(mut rng, 10u64)
+                    if roll < 5u64 && sb_supports_wire(below) {
+                        sim_world_set(mut w, p, sb_wire(0u8))
+                    } else if roll < 8u64 {
+                        sim_world_set(mut w, p, random_non_wire_block(mut rng))
+                    }
+                    gz += 1i32
+                }
+                gx += 1i32
+            }
+            y += 1i32
+        }
+        // Initial settle: notify all wires once.
+        let sy: i32 = 61i32
+        while sy <= 63i32 {
+            let sx: i32 = 0i32
+            while sx < 6i32 {
+                let sz: i32 = 0i32
+                while sz < 6i32 {
+                    let p: BlockPos3 = pos3(sx, sy, sz)
+                    if sim_world_get(w, p).kind == BK_WIRE {
+                        let _ok: bool = sim_update_wire(mut h, mut w, ord, p, orientation_none(), batch_cap)
+                    }
+                    sz += 1i32
+                }
+                sx += 1i32
+            }
+            sy += 1i32
+        }
+        assert_matches_oracle(w, true)
+
+        // Apply 12 random mutations per circuit and re-verify against the oracle after each.
+        let step: u64 = 0u64
+        while step < 12u64 {
+            let mx: i32 = rng_range(mut rng, 6u64).to_i32()
+            let my: i32 = 61i32 + rng_range(mut rng, 3u64).to_i32()
+            let mz: i32 = rng_range(mut rng, 6u64).to_i32()
+            let mp: BlockPos3 = pos3(mx, my, mz)
+            let cur: SimBlock = sim_world_get(w, mp)
+            let act: u64 = rng_range(mut rng, 4u64)
+            if cur.kind == BK_WIRE && act == 0u64 {
+                sim_remove_wire(mut h, mut w, ord, mp, batch_cap)
+            } else if cur.kind != BK_WIRE && act == 1u64 && sb_supports_wire(sim_world_get(w, pos_offset(mp, DIR_DOWN))) {
+                sim_place_wire(mut h, mut w, ord, mp, SHAPE_CROSS, batch_cap)
+                sim_notify_wires_around(mut h, mut w, ord, mp, batch_cap)
+            } else {
+                if cur.kind == BK_WIRE {
+                    sim_remove_wire(mut h, mut w, ord, mp, batch_cap)
+                }
+                let nb: SimBlock = random_non_wire_block(mut rng)
+                sim_world_set(mut w, mp, nb)
+                sim_notify_wires_around(mut h, mut w, ord, mp, batch_cap)
+            }
+            assert_matches_oracle(w, true)
+            step += 1u64
+        }
+        trial += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 13. Zero-allocation steady-state hot-path budget tests
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+priv fn budget_toggle_grid_once(
+    mut h: WireHandler,
+    mut w: SimWireWorld,
+    src_pos: BlockPos3,
+    wire_pos: BlockPos3,
+    on: u8,
+    order: UpdateOrder,
+    batch_cap: u64,
+) -> u64 {
+    sim_world_set(mut w, src_pos, sb(BK_LEVER, on, DIR_UP))
+    sim_world_clear_counters(mut w)
+    let _ok: bool = sim_update_wire(mut h, mut w, order, wire_pos, orientation_none(), batch_cap)
+    w.set_count
+}
+
+@budget(max_heap_allocs: 0)
+priv fn budget_profiler_cycle(mut p: AcProfiler, mut r: ProfilerResults, base_ns: u64) {
+    profiler_start(mut p, base_ns)
+    profiler_push(mut p, PROF_SEARCH_NETWORK, base_ns + 10u64)
+    profiler_swap(mut p, PROF_DEPOWER_NETWORK, base_ns + 40u64)
+    profiler_swap(mut p, PROF_POWER_NETWORK, base_ns + 60u64)
+    profiler_pop(mut p, base_ns + 120u64)
+    profiler_end(mut p, base_ns + 130u64, mut r)
+}
+
+test "wire_handler_and_profiler_zero_heap_allocs_after_warmup" {
+    let w: SimWireWorld = sim_world_new()
+    w.record_trace = false
+    w.record_drops = false
+    let h: WireHandler = wire_handler_new()
+
+    // 31x31 grid (961 wires, 961 stone floor, 1 lever).
+    let x: i32 = -15i32
+    while x <= 15i32 {
+        let z: i32 = -15i32
+        while z <= 15i32 {
+            sim_world_set(mut w, pos3(x, 63i32, z), sb_stone())
+            sim_world_set(mut w, pos3(x, 64i32, z), sb_wire(0u8))
+            z += 1i32
+        }
+        x += 1i32
+    }
+    let src: BlockPos3 = pos3(0i32, 62i32, 0i32)
+    let wp: BlockPos3 = pos3(0i32, 64i32, 0i32)
+    // Warmup cycle (on + off) to size all SoA buffers, PosMap, undo log, and op_buf.
+    sim_world_set(mut w, src, sb(BK_LEVER, 1u8, DIR_UP))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, wp, orientation_none(), 4096u64)
+    sim_world_set(mut w, src, sb(BK_LEVER, 0u8, DIR_UP))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, wp, orientation_none(), 4096u64)
+
+    // Steady-state toggles MUST perform strictly 0 heap allocations.
+    let on_sets: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 1u8, .HorizontalFirstOutward, 4096u64)
+    let off_sets: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 0u8, .HorizontalFirstOutward, 4096u64)
+    assert on_sets == 421u64
+    assert off_sets == 421u64
+
+    // Also verify `VerticalFirstInward` with zero allocations.
+    let on_v: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 1u8, .VerticalFirstInward, 4096u64)
+    let off_v: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 0u8, .VerticalFirstInward, 4096u64)
+    assert on_v == 421u64
+    assert off_v == 421u64
+
+    // Profiler (enabled & dummy) zero-alloc after creation/warmup.
+    let p_on: AcProfiler = profiler_new(true)
+    let p_off: AcProfiler = profiler_new(false)
+    let res: ProfilerResults = profiler_results_new()
+    budget_profiler_cycle(mut p_on, mut res, 1000u64)
+    budget_profiler_cycle(mut p_off, mut res, 2000u64)
+    assert res.total_time == 130u64
+    assert res.session_count == 1u64
+}
+
+// ---------------------------------------------------------------------------
+// 14. Profiler, Config, and Command unit tests
+// ---------------------------------------------------------------------------
+
+test "profiler_results_formatting_and_misuse_guards" {
+    let p: AcProfiler = profiler_new(true)
+    let r: ProfilerResults = profiler_results_new()
+
+    // Misuse before start.
+    profiler_push(mut p, PROF_SEARCH_NETWORK, 10u64)
+    profiler_pop(mut p, 20u64)
+    profiler_end(mut p, 30u64, mut r)
+    assert p.error_count == 2u64 && p.warn_count == 1u64
+
+    // Normal session (total = 1000, search = 200, depower = 300, power = 500).
+    profiler_start(mut p, 100u64)
+    profiler_start(mut p, 105u64) // double start -> warn
+    assert p.warn_count == 2u64
+    profiler_push(mut p, PROF_SEARCH_NETWORK, 100u64)
+    profiler_swap(mut p, PROF_DEPOWER_NETWORK, 300u64)
+    profiler_swap(mut p, PROF_POWER_NETWORK, 600u64)
+    profiler_pop(mut p, 1100u64)
+    profiler_end(mut p, 1100u64, mut r)
+    assert !p.started
+    assert profiler_results_get_builtin(r, PROF_SEARCH_NETWORK) == 200u64
+    assert profiler_results_get_builtin(r, PROF_DEPOWER_NETWORK) == 300u64
+    assert profiler_results_get_builtin(r, PROF_POWER_NETWORK) == 500u64
+
+    let lines: Vec<str> = profiler_results_format_lines(r)
+    assert lines.len() == 6u64
+    assert lines[0u64] == "------------------------------------------------------"
+    assert lines[1u64] == "..... Alternate Current Profiler Session Results ....."
+    assert lines[2u64] == "total: 1000"
+    assert lines[3u64] == "search network: 200 (~20%)"
+    assert lines[4u64] == "depower network: 300 (~30%)"
+    assert lines[5u64] == "power network: 500 (~50%)"
+
+    // Unpopped stack warning + zero-total division guard.
+    profiler_results_clear(mut r)
+    assert r.total_time == 0u64
+    profiler_start(mut p, 500u64)
+    profiler_push(mut p, PROF_SEARCH_NETWORK, 500u64)
+    profiler_end(mut p, 500u64, mut r)
+    assert p.warn_count == 3u64
+    assert profiler_pct(10u64, 0u64) == 0u64
+    let zlines: Vec<str> = profiler_results_format_lines(r)
+    assert zlines.len() >= 3u64
+
+    // Custom named session accumulation.
+    profiler_results_clear(mut r)
+    let names: [str; 2] = ["total", "custom_step"]
+    let ts: [u64; 2] = [200u64, 50u64]
+    profiler_results_add_named(mut r, names, ts)
+    profiler_results_add_named(mut r, names, ts)
+    let clines: Vec<str> = profiler_results_format_lines(r)
+    assert clines[2u64] == "total: 400"
+    assert clines[3u64] == "custom_step: 100 (~25%)"
+}
+
+test "config_encode_parse_and_corrupt_inputs" {
+    let def: AcConfig = config_default()
+    assert def.enabled && def.update_order == .HorizontalFirstOutward && !def.debug && !def.modified
+    assert config_encode_text(def) == "enabled=true\nupdate-order=horizontal_first_outward\n"
+
+    let sample: str = "# comment line\r\nenabled=FALSE\r\nupdate-order=VERTICAL_FIRST_INWARD\nunknown=123\nupdate-order=nope\na=b=c\nnoequals\nenabled=\n"
+    let rep: ConfigParseReport = config_parse_text(def, sample)
+    assert rep.valid_payload
+    assert !rep.config.enabled
+    assert rep.config.update_order == .VerticalFirstInward
+    assert !rep.config.modified
+    assert rep.unknown_keys == 1u32
+    assert rep.bad_values == 1u32
+
+    // Java `Boolean.parseBoolean` accepts `TrUe` and treats `yes` as false.
+    let r2: ConfigParseReport = config_parse_text(rep.config, "enabled=TrUe\n")
+    assert r2.config.enabled
+    let r3: ConfigParseReport = config_parse_text(r2.config, "enabled=yes\n")
+    assert !r3.config.enabled
+
+    // Invalid UTF-8, NUL byte, and oversized blob all fail closed with `modified = true`.
+    let bad_utf8: [u8; 3] = [0xFFu8, 0xFEu8, 0x80u8]
+    let ru: ConfigParseReport = config_parse_bytes(def, bad_utf8)
+    assert !ru.valid_payload && ru.config.modified && ru.config.enabled
+
+    let nul_bytes: [u8; 4] = [97u8, 0u8, 98u8, 10u8]
+    let rn: ConfigParseReport = config_parse_bytes(def, nul_bytes)
+    assert !rn.valid_payload && rn.config.modified
+
+    let huge: Vec<u8> = Vec.filled<u8>(SAVE_MAX_BYTES + 1u64, 35u8)
+    let rh: ConfigParseReport = config_parse_bytes(def, huge.view_of())
+    assert !rh.valid_payload && rh.config.modified
+}
+
+test "command_parse_permissions_execution_and_json_escape" {
+    assert !command_perm_allowed(0u8)
+    assert command_perm_allowed(1u8)
+    assert command_perm_allowed(2u8)
+    assert command_perm_allowed(3u8)
+    assert command_perm_allowed(4u8)
+    assert !command_perm_allowed(5u8)
+    assert !command_perm_allowed(255u8)
+
+    assert parse_ac_command("", false) == .NotOurs
+    assert parse_ac_command("/say hi", false) == .NotOurs
+    assert parse_ac_command("/alternatecurrent2", false) == .NotOurs
+    assert parse_ac_command("/alternatecurrent", false) == .QueryEnabled
+    assert parse_ac_command("alternatecurrent", false) == .QueryEnabled
+    assert parse_ac_command("  /alternatecurrent   on  ", false) == .SetEnabled { enabled: true }
+    assert parse_ac_command("alternatecurrent off", false) == .SetEnabled { enabled: false }
+    assert parse_ac_command("alternatecurrent on extra", false) == .InvalidUsage
+    assert parse_ac_command("alternatecurrent updateOrder", false) == .QueryUpdateOrder
+    assert parse_ac_command("alternatecurrent updateOrder VERTICAL_FIRST_OUTWARD", false) == .SetUpdateOrder { order: .VerticalFirstOutward }
+    assert parse_ac_command("alternatecurrent updateOrder sideways", false) == .InvalidUpdateOrder { value: "sideways" }
+    assert parse_ac_command("alternatecurrent resetProfiler", false) == .InvalidUsage
+    assert parse_ac_command("alternatecurrent resetProfiler", true) == .ResetProfiler
+
+    let cfg: AcConfig = config_default()
+    let d0: CommandOutcome = exec_ac_command(mut cfg, .SetEnabled { enabled: false }, 0u8)
+    assert d0.handled && !d0.ok && d0.denied && cfg.enabled && !cfg.modified
+
+    let d5: CommandOutcome = exec_ac_command(mut cfg, .SetEnabled { enabled: false }, 5u8)
+    assert d5.denied && cfg.enabled
+
+    let q1: CommandOutcome = exec_ac_command(mut cfg, .QueryEnabled, 1u8)
+    assert q1.ok && !q1.broadcast_to_ops && q1.message == "Alternate Current is currently enabled"
+
+    let s0: CommandOutcome = exec_ac_command(mut cfg, .SetEnabled { enabled: false }, 1u8)
+    assert s0.ok && s0.broadcast_to_ops && s0.config_changed && !cfg.enabled && cfg.modified
+    assert s0.message == "Alternate Current has been disabled!"
+
+    let u1: CommandOutcome = exec_ac_command(mut cfg, .SetUpdateOrder { order: .HorizontalFirstInward }, 2u8)
+    assert u1.ok && u1.broadcast_to_ops && u1.message == "update order has been set to horizontal_first_inward!"
+
+    let uq: CommandOutcome = exec_ac_command(mut cfg, .QueryUpdateOrder, 1u8)
+    assert uq.ok && !uq.broadcast_to_ops && uq.message == "Update order is currently horizontal_first_inward"
+
+    let ub: CommandOutcome = exec_ac_command(mut cfg, .InvalidUpdateOrder { value: "nope" }, 4u8)
+    assert ub.handled && !ub.ok && ub.is_error && ub.message == "no such update order: nope"
+
+    let rp: CommandOutcome = exec_ac_command(mut cfg, .ResetProfiler, 1u8)
+    assert rp.ok && rp.reset_profiler && rp.message == "profiler results have been cleared!"
+
+    // JSON escaping for error text component.
+    assert format_error_json("bad \"x\"\\y\nz") == "{\"text\":\"bad \\\"x\\\"\\\\y\\nz\",\"color\":\"red\"}"
+}
+
+test "wire_max_eight_connections_height_bounds_and_no_wire_strong_power" {
+    // 1. Single center wire at (0,64,0) connected to BOTH diagonal-down AND diagonal-up
+    //    wires in all 4 cardinal directions (8 simultaneous connections = MAX_WIRE_CONNS).
+    //    Side blocks at y=64 are GLASS (non-conductor, so down is NOT cut AND supports up wire!).
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    sim_world_set(mut w, pos3(0i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut w, pos3(0i32, 64i32, 0i32), sb_wire(0u8))
+    let d: u8 = 0u8
+    while d < 4u8 {
+        let sp: BlockPos3 = pos_offset(pos3(0i32, 64i32, 0i32), d)
+        sim_world_set(mut w, sp, sb(BK_GLASS, 0u8, 0u8))
+        sim_world_set(mut w, pos_offset(sp, DIR_UP), sb_wire(0u8))
+        let dp: BlockPos3 = pos_offset(sp, DIR_DOWN)
+        sim_world_set(mut w, pos_offset(dp, DIR_DOWN), sb_stone())
+        sim_world_set(mut w, dp, sb_wire(0u8))
+        d += 1u8
+    }
+    // Non-conductor observer directly above emitting strictly DOWN so only (0,64,0) gets 15
+    // and none of the 4 diagonal-up connections are cut.
+    sim_world_set(mut w, pos3(0i32, 65i32, 0i32), sb(BK_OBSERVER, 1u8, DIR_DOWN))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 512u64)
+    assert w.set_count == 9u64
+    let d2: u8 = 0u8
+    while d2 < 4u8 {
+        let sp: BlockPos3 = pos_offset(pos3(0i32, 64i32, 0i32), d2)
+        assert sim_world_wire_power(w, pos_offset(sp, DIR_UP)) == 14i8
+        assert sim_world_wire_power(w, pos_offset(sp, DIR_DOWN)) == 14i8
+        d2 += 1u8
+    }
+    assert_matches_oracle(w, true)
+
+    // 2. Wire does NOT strongly power an adjacent conductor (W1 - Stone - W2 stays 0).
+    let ws: SimWireWorld = sim_world_new()
+    let hs: WireHandler = wire_handler_new()
+    sim_world_set(mut ws, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    sim_world_set(mut ws, pos3(0i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut ws, pos3(0i32, 64i32, 0i32), sb_wire(0u8))
+    sim_world_set(mut ws, pos3(1i32, 64i32, 0i32), sb_stone())
+    sim_world_set(mut ws, pos3(2i32, 63i32, 0i32), sb_stone())
+    sim_world_set(mut ws, pos3(2i32, 64i32, 0i32), sb_wire(0u8))
+    assert sim_update_wire(mut hs, mut ws, .HorizontalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_update_wire(mut hs, mut ws, .HorizontalFirstOutward, pos3(2i32, 64i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(ws, pos3(0i32, 64i32, 0i32)) == 15i8
+    assert sim_world_wire_power(ws, pos3(2i32, 64i32, 0i32)) == 0i8
+
+    // 3. World height boundaries: y = -63 (above y = -64) and y = 319 (top of world).
+    let wb: SimWireWorld = sim_world_new()
+    let hb: WireHandler = wire_handler_new()
+    sim_world_set(mut wb, pos3(0i32, -64i32, 0i32), sb_stone())
+    sim_world_set(mut wb, pos3(0i32, -63i32, 0i32), sb_wire(0u8))
+    sim_world_set(mut wb, pos3(-1i32, -63i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    sim_world_set(mut wb, pos3(0i32, 318i32, 0i32), sb_stone())
+    sim_world_set(mut wb, pos3(0i32, 319i32, 0i32), sb_wire(0u8))
+    sim_world_set(mut wb, pos3(-1i32, 319i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    assert sim_update_wire(mut hb, mut wb, .VerticalFirstOutward, pos3(0i32, -63i32, 0i32), orientation_none(), 64u64)
+    assert sim_update_wire(mut hb, mut wb, .VerticalFirstInward, pos3(0i32, 319i32, 0i32), orientation_none(), 64u64)
+    assert sim_world_wire_power(wb, pos3(0i32, -63i32, 0i32)) == 15i8
+    assert sim_world_wire_power(wb, pos3(0i32, 319i32, 0i32)) == 15i8
+    assert_matches_oracle(wb, true)
+
+    // 4. Control-character JSON escaping in `format_error_json`.
+    let ctrl_raw: [u8; 3] = [1u8, 9u8, 13u8]
+    let ctrl_s: str = try { std.text.from_utf8_slice(ctrl_raw)? } catch { std.Malformed { .. } => "" }
+    assert format_error_json(ctrl_s) == "{\"text\":\"\\u0001\\t\\r\",\"color\":\"red\"}"
+}
+
+priv fn run_reentrant_add_remove_noop(batch_cap: u64) -> Vec<WireOp> {
+    let w: SimWireWorld = sim_world_new()
+    let h: WireHandler = wire_handler_new()
+    // Line x = 0..6 at z = 0, with a gap at x = 3; separate line at z = 4 already powered.
+    let x: i32 = 0i32
+    while x < 6i32 {
+        sim_world_set(mut w, pos3(x, 63i32, 0i32), sb_stone())
+        if x != 3i32 {
+            sim_world_set(mut w, pos3(x, 64i32, 0i32), sb_wire(0u8))
+        }
+        sim_world_set(mut w, pos3(x, 63i32, 4i32), sb_stone())
+        sim_world_set(mut w, pos3(x, 64i32, 4i32), sb_wire(0u8))
+        x += 1i32
+    }
+    sim_world_set(mut w, pos3(-1i32, 64i32, 4i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    assert sim_update_wire(mut h, mut w, .HorizontalFirstOutward, pos3(0i32, 64i32, 4i32), orientation_none(), 64u64)
+
+    // Piston at (2, 64, 2) is distance 2 from (2, 64, 0) and distance 3 from (1, 64, 0),
+    // so it receives NEIGHBOR_CHANGED right after (2, 64, 0) reaches power 13.
+    // On trigger: place wire at (3, 64, 0) (nested ADD over a previously cached AIR node!)
+    // and remove wire at (2, 64, 4) (nested REMOVE).
+    sim_world_set(mut w, pos3(2i32, 64i32, 2i32), sb(BK_PISTON, 0u8, 0u8))
+    w.reactions.push(SimReaction {
+        fired: false,
+        trigger_kind: WIRE_OP_NEIGHBOR_CHANGED,
+        trigger_pos: pos3(2i32, 64i32, 2i32),
+        edit_pos: pos3(3i32, 64i32, 0i32),
+        edit_block: sb_wire(0u8),
+        emit_ev_kind: WIRE_EV_ADDED,
+        emit_ev_pos: pos3(3i32, 64i32, 0i32),
+        emit_ev_orient: orientation_none(),
+    })
+    w.reactions.push(SimReaction {
+        fired: false,
+        trigger_kind: WIRE_OP_NEIGHBOR_CHANGED,
+        trigger_pos: pos3(2i32, 64i32, 2i32),
+        edit_pos: pos3(2i32, 64i32, 4i32),
+        edit_block: sb_air(),
+        emit_ev_kind: WIRE_EV_REMOVED,
+        emit_ev_pos: pos3(2i32, 64i32, 4i32),
+        emit_ev_orient: orientation_none(),
+    })
+    // Also force a mid-line SET_POWER noop on (5, 64, 0) to verify rollback skips its neighbors.
+    w.force_noop_pos = .Some(pos3(5i32, 64i32, 0i32))
+
+    sim_world_set(mut w, pos3(-1i32, 64i32, 0i32), sb(BK_RS_BLOCK, 0u8, 0u8))
+    sim_world_clear_counters(mut w)
+    assert sim_update_wire(mut h, mut w, .VerticalFirstOutward, pos3(0i32, 64i32, 0i32), orientation_none(), batch_cap)
+    assert sim_world_wire_power(w, pos3(4i32, 64i32, 0i32)) == 11i8
+    assert sim_world_wire_power(w, pos3(5i32, 64i32, 0i32)) == 0i8
+    assert sim_world_wire_power(w, pos3(3i32, 64i32, 4i32)) == 0i8
+    assert !wire_handler_is_updating(h)
+    move w.trace
+}
+
+test "wire_reentrant_add_remove_and_midline_noop_batch_equivalence" {
+    let base: Vec<WireOp> = run_reentrant_add_remove_noop(1u64)
+    let caps: [u64; 3] = [3u64, 11u64, 4096u64]
+    let ci: u64 = 0u64
+    while ci < 3u64 {
+        let got: Vec<WireOp> = run_reentrant_add_remove_noop(caps[ci])
+        assert got.len() == base.len()
+        let i: u64 = 0u64
+        while i < base.len() {
+            assert got[i] == base[i]
+            i += 1u64
+        }
+        ci += 1u64
+    }
+}
+
+test "wire_handler_pre_reserved_zero_alloc_line_and_staircase" {
+    let w: SimWireWorld = sim_world_new()
+    w.record_trace = false
+    w.record_drops = false
+    let i: i32 = 0i32
+    while i < 15i32 {
+        let y: i32 = 64i32 + (if i < 5i32 { 0i32 } else if i < 10i32 { i - 4i32 } else { 5i32 })
+        sim_world_set(mut w, pos3(i, y - 1i32, 0i32), sb_stone())
+        sim_world_set(mut w, pos3(i, y, 0i32), sb_wire(0u8))
+        i += 1i32
+    }
+    let src: BlockPos3 = pos3(0i32, 62i32, 0i32)
+    let wp: BlockPos3 = pos3(0i32, 64i32, 0i32)
+    sim_world_set(mut w, src, sb(BK_LEVER, 0u8, DIR_UP))
+    w.op_buf = Vec.with_capacity<WireOp>(512u64)
+
+    // Pre-reserve WITHOUT running a warmup toggle first!
+    let h: WireHandler = wire_handler_new()
+    wire_handler_reserve(mut h, 512u64, 64u64, 512u64)
+    let on_n: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 1u8, .HorizontalFirstOutward, 512u64)
+    let off_n: u64 = budget_toggle_grid_once(mut h, mut w, src, wp, 0u8, .HorizontalFirstInward, 512u64)
+    assert on_n == 15u64 && off_n == 15u64
+}

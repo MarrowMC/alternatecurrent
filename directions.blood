@@ -1,0 +1,293 @@
+namespace alternatecurrent
+
+// Direction indices, packed 64-bit block positions, redstone power constants,
+// flow-direction conversion table, and neighbor-update orientation helpers.
+//
+// Cardinal directions are ordered clockwise (WEST=0, NORTH=1, EAST=2, SOUTH=3)
+// so relative turns around `forward` reduce to `(forward + k) & 3`.
+
+/// Minimum redstone signal strength (`Redstone.SIGNAL_MIN`).
+pub const POWER_MIN: i8 = 0i8
+/// Maximum redstone signal strength (`Redstone.SIGNAL_MAX`).
+pub const POWER_MAX: i8 = 15i8
+/// Signal attenuation per wire-to-wire step.
+pub const POWER_STEP: i8 = 1i8
+/// Sentinel `external_power` value indicating external power has not been computed yet.
+pub const POWER_UNSET: i8 = -1i8
+/// Number of discrete redstone priority buckets (`0..=15`).
+pub const PRIORITY_BUCKETS: u64 = 16u64
+
+/// Clockwise direction index for West (`-X`).
+pub const DIR_WEST: u8 = 0u8
+/// Clockwise direction index for North (`-Z`).
+pub const DIR_NORTH: u8 = 1u8
+/// Clockwise direction index for East (`+X`).
+pub const DIR_EAST: u8 = 2u8
+/// Clockwise direction index for South (`+Z`).
+pub const DIR_SOUTH: u8 = 3u8
+/// Direction index for Down (`-Y`).
+pub const DIR_DOWN: u8 = 4u8
+/// Direction index for Up (`+Y`).
+pub const DIR_UP: u8 = 5u8
+/// Sentinel indicating no direction (or absent orientation).
+pub const DIR_NONE: u8 = 255u8
+/// Total number of 3D axis-aligned directions.
+pub const DIR_COUNT: u64 = 6u64
+/// Total number of horizontal cardinal directions.
+pub const HORIZONTAL_COUNT: u64 = 4u64
+/// Sentinel signed flow direction indicating ambiguous flow.
+pub const FLOW_NONE: i8 = -1i8
+
+/// Vanilla shape-update direction order: West, East, North, South, Down, Up.
+pub const SHAPE_UPDATE_ORDER: [u8; 6] = [
+    DIR_WEST,
+    DIR_EAST,
+    DIR_NORTH,
+    DIR_SOUTH,
+    DIR_DOWN,
+    DIR_UP,
+]
+
+/// Maps a 4-bit incoming cardinal flow mask to an outgoing direction index (`0..=3`),
+/// or `FLOW_NONE` (`-1`) when flow is ambiguous.
+///
+/// - 1 bit: that direction.
+/// - 2 non-opposite bits: the direction 1 clockwise step from the other.
+/// - 3 bits: opposite pair cancels, leaving the remaining direction.
+/// - 0, 2 opposite, or 4 bits: `FLOW_NONE` (`-1`).
+pub const FLOW_IN_TO_FLOW_OUT: [i8; 16] = [
+    -1i8, // 0b0000: none -> ambiguous
+    0i8,  // 0b0001: W -> W
+    1i8,  // 0b0010: N -> N
+    1i8,  // 0b0011: W/N -> N
+    2i8,  // 0b0100: E -> E
+    -1i8, // 0b0101: W/E -> ambiguous
+    2i8,  // 0b0110: N/E -> E
+    1i8,  // 0b0111: W/N/E -> N
+    3i8,  // 0b1000: S -> S
+    0i8,  // 0b1001: W/S -> W
+    -1i8, // 0b1010: N/S -> ambiguous
+    0i8,  // 0b1011: W/N/S -> W
+    3i8,  // 0b1100: E/S -> S
+    3i8,  // 0b1101: W/E/S -> S
+    2i8,  // 0b1110: N/E/S -> E
+    -1i8, // 0b1111: W/N/E/S -> ambiguous
+]
+
+/// Integer 3D block coordinate.
+@derive(Copy, Eq)
+pub struct BlockPos3 {
+    /// Block X coordinate.
+    pub x: i32
+    /// Block Y coordinate.
+    pub y: i32
+    /// Block Z coordinate.
+    pub z: i32
+}
+
+/// Optional `neighborChanged` redstone orientation (`front` and `up` in `DIR_*` indices).
+/// When `front == DIR_NONE`, no orientation was supplied.
+@derive(Copy, Eq)
+pub struct WireOrientation {
+    /// Front direction (`0..=5`), or `DIR_NONE` when absent.
+    pub front: u8
+    /// Up direction (`0..=5`), or `DIR_NONE` when absent.
+    pub up: u8
+}
+
+/// Constructs a `BlockPos3`.
+pub fn pos3(x: i32, y: i32, z: i32) -> BlockPos3 {
+    BlockPos3 { x, y, z }
+}
+
+/// Returns the absent `WireOrientation` (equivalent to Java `null`).
+pub fn orientation_none() -> WireOrientation {
+    WireOrientation { front: DIR_NONE, up: DIR_NONE }
+}
+
+/// Constructs a present `WireOrientation` from `DIR_*` indices.
+pub fn orientation_of(front: u8, up: u8) -> WireOrientation {
+    WireOrientation { front, up }
+}
+
+/// Returns `true` when `o` carries a valid `front` direction (`0..=5`).
+pub fn orientation_is_present(o: WireOrientation) -> bool {
+    o.front < 6u8
+}
+
+/// Returns the horizontal bias direction (`0..=3`, or `FLOW_NONE`) extracted from `o`.
+/// Matches upstream `findRoots`: uses `front` if horizontal, otherwise `up`.
+pub fn orientation_bias_dir(o: WireOrientation) -> i8 {
+    if o.front >= 6u8 {
+        return FLOW_NONE
+    }
+    if dir_is_horizontal(o.front) {
+        return o.front.to_i8()
+    }
+    if dir_is_horizontal(o.up) {
+        return o.up.to_i8()
+    }
+    FLOW_NONE
+}
+
+/// Returns the direction directly behind `o.front` (`0..=5`), or `DIR_NONE` when absent.
+pub fn orientation_behind_dir(o: WireOrientation) -> u8 {
+    if o.front >= 6u8 {
+        return DIR_NONE
+    }
+    dir_opposite(o.front)
+}
+
+/// Applies Alternate Current's deterministic `ExperimentalRedstoneUtils.initialOrientation`
+/// policy: when enabled and the caller passed no `front` (`DIR_NONE`), replaces the random
+/// front direction with `DIR_WEST`.
+pub fn deterministic_initial_front(enabled: bool, requested_front: u8, current_front: u8) -> u8 {
+    if enabled && requested_front == DIR_NONE {
+        DIR_WEST
+    } else {
+        current_front
+    }
+}
+
+/// Returns the opposite `DIR_*` index for `i_dir` (`0..=5`), or `DIR_NONE` if out of range.
+pub fn dir_opposite(i_dir: u8) -> u8 {
+    if i_dir >= 6u8 {
+        return DIR_NONE
+    }
+    // Horizontal (0..3) flips bit 1; vertical (4..5) flips bit 0.
+    i_dir ^ (2u8 >> (i_dir >> 2u8))
+}
+
+/// Returns `true` when `i_dir` is one of the 4 horizontal cardinal directions (`0..=3`).
+pub fn dir_is_horizontal(i_dir: u8) -> bool {
+    i_dir < 4u8
+}
+
+/// Returns the X step (`-1`, `0`, or `1`) for `i_dir`.
+pub fn dir_dx(i_dir: u8) -> i32 {
+    match i_dir {
+        0u8 => -1i32,
+        2u8 => 1i32,
+        _ => 0i32,
+    }
+}
+
+/// Returns the Y step (`-1`, `0`, or `1`) for `i_dir`.
+pub fn dir_dy(i_dir: u8) -> i32 {
+    match i_dir {
+        4u8 => -1i32,
+        5u8 => 1i32,
+        _ => 0i32,
+    }
+}
+
+/// Returns the Z step (`-1`, `0`, or `1`) for `i_dir`.
+pub fn dir_dz(i_dir: u8) -> i32 {
+    match i_dir {
+        1u8 => -1i32,
+        3u8 => 1i32,
+        _ => 0i32,
+    }
+}
+
+/// Offsets `p` by one block along `i_dir` (`0..=5`).
+@overflow(wrap)
+pub fn pos_offset(p: BlockPos3, i_dir: u8) -> BlockPos3 {
+    BlockPos3 {
+        x: p.x + dir_dx(i_dir),
+        y: p.y + dir_dy(i_dir),
+        z: p.z + dir_dz(i_dir),
+    }
+}
+
+/// Converts a Minecraft / `prim.FACE_*` 3D face index (`0=D,1=U,2=N,3=S,4=W,5=E`)
+/// into Alternate Current's `DIR_*` index, or `DIR_NONE` if invalid.
+pub fn dir_from_mc_face(face: u8) -> u8 {
+    if face == prim.FACE_WEST {
+        DIR_WEST
+    } else if face == prim.FACE_NORTH {
+        DIR_NORTH
+    } else if face == prim.FACE_EAST {
+        DIR_EAST
+    } else if face == prim.FACE_SOUTH {
+        DIR_SOUTH
+    } else if face == prim.FACE_DOWN {
+        DIR_DOWN
+    } else if face == prim.FACE_UP {
+        DIR_UP
+    } else {
+        DIR_NONE
+    }
+}
+
+/// Converts an Alternate Current `DIR_*` index into a Minecraft / `prim.FACE_*` index,
+/// or `prim.FACE_NONE` if invalid.
+pub fn dir_to_mc_face(i_dir: u8) -> u8 {
+    match i_dir {
+        0u8 => prim.FACE_WEST,
+        1u8 => prim.FACE_NORTH,
+        2u8 => prim.FACE_EAST,
+        3u8 => prim.FACE_SOUTH,
+        4u8 => prim.FACE_DOWN,
+        5u8 => prim.FACE_UP,
+        _ => prim.FACE_NONE,
+    }
+}
+
+/// Looks up the outgoing flow direction for a 4-bit incoming flow mask.
+pub fn flow_out_for(flow_in: u8) -> i8 {
+    FLOW_IN_TO_FLOW_OUT[(flow_in & 0x0Fu8).to_u64()]
+}
+
+/// Clamps a signed power value into `[POWER_MIN, POWER_MAX]` (`0..=15`).
+pub fn clamp_power(power: i8) -> i8 {
+    if power < POWER_MIN {
+        POWER_MIN
+    } else if power > POWER_MAX {
+        POWER_MAX
+    } else {
+        power
+    }
+}
+
+/// Packs `(x, y, z)` into Minecraft's canonical 64-bit `BlockPos.asLong()` layout:
+/// `x` in bits `38..63` (26 bits), `z` in bits `12..37` (26 bits), `y` in bits `0..11` (12 bits).
+/// Exact for `x, z` in `[-33_554_432, 33_554_431]` and `y` in `[-2048, 2047]`.
+@overflow(wrap)
+pub fn pack_pos(x: i32, y: i32, z: i32) -> u64 {
+    let ux: u64 = (x.to_i64().to_u64()) & 0x03FF_FFFFu64
+    let uy: u64 = (y.to_i64().to_u64()) & 0x0FFFu64
+    let uz: u64 = (z.to_i64().to_u64()) & 0x03FF_FFFFu64
+    (ux << 38u64) | (uz << 12u64) | uy
+}
+
+/// Packs a `BlockPos3` into a 64-bit `BlockPos.asLong()` key.
+pub fn pack_pos3(p: BlockPos3) -> u64 {
+    pack_pos(p.x, p.y, p.z)
+}
+
+/// Unpacks a 64-bit `BlockPos.asLong()` key back into a sign-extended `BlockPos3`.
+@overflow(wrap)
+pub fn unpack_pos(key: u64) -> BlockPos3 {
+    let rx: u64 = (key >> 38u64) & 0x03FF_FFFFu64
+    let rz: u64 = (key >> 12u64) & 0x03FF_FFFFu64
+    let ry: u64 = key & 0x0FFFu64
+    let sx: i64 = if (rx & 0x0200_0000u64) != 0u64 { rx.to_i64() - 0x0400_0000i64 } else { rx.to_i64() }
+    let sz: i64 = if (rz & 0x0200_0000u64) != 0u64 { rz.to_i64() - 0x0400_0000i64 } else { rz.to_i64() }
+    let sy: i64 = if (ry & 0x0800u64) != 0u64 { ry.to_i64() - 0x1000i64 } else { ry.to_i64() }
+    BlockPos3 {
+        x: sx.to_i32(),
+        y: sy.to_i32(),
+        z: sz.to_i32(),
+    }
+}
+
+/// Mixes a packed 64-bit block position key using SplitMix64 finalizer constants.
+@overflow(wrap)
+pub fn hash_pos_key(key: u64) -> u64 {
+    let h: u64 = key ^ (key >> 30u64)
+    h = h * 0xBF58_476D_1CE4_E5B9u64
+    h = h ^ (h >> 27u64)
+    h = h * 0x94D0_49BB_1331_11EBu64
+    h ^ (h >> 31u64)
+}

@@ -1,0 +1,221 @@
+namespace alternatecurrent
+
+// Epoch-stamped, open-addressed `u64 -> u32` hash map with linear probing and
+// backward-shift deletion. `clear()` is O(1) and performs zero heap allocations
+// (and zero slot scrubbing except on `u32` epoch wrap).
+
+/// Sentinel returned by `PosMap` when a key is absent.
+pub const POS_MAP_NONE: u32 = 0xFFFF_FFFFu32
+
+/// Open-addressed `u64 -> u32` map keyed by `pack_pos(x, y, z)`.
+/// Values must not equal `POS_MAP_NONE`.
+pub struct PosMap {
+    /// Stored keys (length is always a power of two, or `0` before first insert/reserve).
+    priv keys: Vec<u64>
+    /// Stored `u32` values parallel to `keys`.
+    priv vals: Vec<u32>
+    /// Per-slot generation stamp; slot `i` is occupied iff `stamps[i] == epoch`.
+    priv stamps: Vec<u32>
+    /// Active generation stamp (`>= 1`).
+    priv epoch: u32
+    /// Number of currently occupied entries.
+    priv count: u64
+}
+
+/// Creates an empty `PosMap` with zero initial heap allocations.
+pub fn pos_map_new() -> PosMap {
+    PosMap {
+        keys: Vec.new<u64>(),
+        vals: Vec.new<u32>(),
+        stamps: Vec.new<u32>(),
+        epoch: 1u32,
+        count: 0u64,
+    }
+}
+
+/// Creates an empty `PosMap` sized to hold at least `expected` entries without rehashing.
+pub fn pos_map_with_capacity(expected: u64) -> PosMap {
+    let m: PosMap = pos_map_new()
+    pos_map_reserve(mut m, expected)
+    m
+}
+
+/// Returns the number of occupied entries in `m`.
+pub fn pos_map_len(m: PosMap) -> u64 {
+    m.count
+}
+
+/// Returns `true` when `m` contains no entries.
+pub fn pos_map_is_empty(m: PosMap) -> bool {
+    m.count == 0u64
+}
+
+/// Returns the current slot capacity of `m`.
+pub fn pos_map_capacity(m: PosMap) -> u64 {
+    m.keys.len()
+}
+
+/// Ensures `m` can hold at least `expected` entries at `<= 70%` load without allocating.
+pub fn pos_map_reserve(mut m: PosMap, expected: u64) {
+    if expected == 0u64 {
+        return
+    }
+    // Require cap * 7 >= expected * 10 (load <= 0.70), minimum 16 slots.
+    let needed: u64 = (expected * 10u64 + 6u64) / 7u64
+    if m.keys.len() >= needed {
+        return
+    }
+    let cap: u64 = 16u64
+    while cap < needed {
+        cap = cap << 1u64
+    }
+    pos_map_rehash(mut m, cap)
+}
+
+priv fn pos_map_rehash(mut m: PosMap, new_cap: u64) {
+    let old_keys: Vec<u64> = std.mem.replace<Vec<u64>>(mut m.keys, Vec.filled<u64>(new_cap, 0u64))
+    let old_vals: Vec<u32> = std.mem.replace<Vec<u32>>(mut m.vals, Vec.filled<u32>(new_cap, 0u32))
+    let old_stamps: Vec<u32> = std.mem.replace<Vec<u32>>(mut m.stamps, Vec.filled<u32>(new_cap, 0u32))
+    let old_epoch: u32 = m.epoch
+    m.epoch = 1u32
+    m.count = 0u64
+    let mask: u64 = new_cap - 1u64
+    let i: u64 = 0u64
+    while i < old_keys.len() {
+        if old_stamps[i] == old_epoch {
+            let k: u64 = old_keys[i]
+            let v: u32 = old_vals[i]
+            let slot: u64 = hash_pos_key(k) & mask
+            while m.stamps[slot] == 1u32 {
+                slot = (slot + 1u64) & mask
+            }
+            m.keys[slot] = k
+            m.vals[slot] = v
+            m.stamps[slot] = 1u32
+            m.count += 1u64
+        }
+        i += 1u64
+    }
+}
+
+/// Removes all entries in O(1) while preserving allocated capacity.
+pub fn pos_map_clear(mut m: PosMap) {
+    if m.count == 0u64 {
+        return
+    }
+    m.count = 0u64
+    if m.epoch == 0xFFFF_FFFFu32 {
+        let i: u64 = 0u64
+        while i < m.stamps.len() {
+            m.stamps[i] = 0u32
+            i += 1u64
+        }
+        m.epoch = 1u32
+    } else {
+        m.epoch += 1u32
+    }
+}
+
+/// Forces the epoch close to wrap-around for deterministic wrap testing (only valid when empty).
+pub fn pos_map_set_epoch_for_test(mut m: PosMap, epoch: u32) {
+    if m.count == 0u64 && epoch >= 1u32 {
+        let i: u64 = 0u64
+        while i < m.stamps.len() {
+            m.stamps[i] = 0u32
+            i += 1u64
+        }
+        m.epoch = epoch
+    }
+}
+
+/// Looks up `key`, returning its `u32` value or `POS_MAP_NONE` if absent.
+pub fn pos_map_get(m: PosMap, key: u64) -> u32 {
+    let cap: u64 = m.keys.len()
+    if cap == 0u64 || m.count == 0u64 {
+        return POS_MAP_NONE
+    }
+    let mask: u64 = cap - 1u64
+    let ep: u32 = m.epoch
+    let slot: u64 = hash_pos_key(key) & mask
+    while m.stamps[slot] == ep {
+        if m.keys[slot] == key {
+            return m.vals[slot]
+        }
+        slot = (slot + 1u64) & mask
+    }
+    POS_MAP_NONE
+}
+
+/// Inserts or replaces `(key, val)`, returning the previous value or `POS_MAP_NONE`.
+pub fn pos_map_insert(mut m: PosMap, key: u64, val: u32) -> u32 {
+    let cap: u64 = m.keys.len()
+    if cap == 0u64 {
+        pos_map_rehash(mut m, 16u64)
+    } else if (m.count + 1u64) * 10u64 > cap * 7u64 {
+        // Check existing key before growing so in-place updates never allocate.
+        let mask0: u64 = cap - 1u64
+        let ep0: u32 = m.epoch
+        let s0: u64 = hash_pos_key(key) & mask0
+        while m.stamps[s0] == ep0 {
+            if m.keys[s0] == key {
+                let prev0: u32 = m.vals[s0]
+                m.vals[s0] = val
+                return prev0
+            }
+            s0 = (s0 + 1u64) & mask0
+        }
+        pos_map_rehash(mut m, cap << 1u64)
+    }
+    let mask: u64 = m.keys.len() - 1u64
+    let ep: u32 = m.epoch
+    let slot: u64 = hash_pos_key(key) & mask
+    while m.stamps[slot] == ep {
+        if m.keys[slot] == key {
+            let prev: u32 = m.vals[slot]
+            m.vals[slot] = val
+            return prev
+        }
+        slot = (slot + 1u64) & mask
+    }
+    m.keys[slot] = key
+    m.vals[slot] = val
+    m.stamps[slot] = ep
+    m.count += 1u64
+    POS_MAP_NONE
+}
+
+/// Removes `key` using backward-shift deletion (no tombstones, zero allocations).
+/// Returns the removed value or `POS_MAP_NONE` if absent.
+pub fn pos_map_remove(mut m: PosMap, key: u64) -> u32 {
+    let cap: u64 = m.keys.len()
+    if cap == 0u64 || m.count == 0u64 {
+        return POS_MAP_NONE
+    }
+    let mask: u64 = cap - 1u64
+    let ep: u32 = m.epoch
+    let slot: u64 = hash_pos_key(key) & mask
+    while m.stamps[slot] == ep {
+        if m.keys[slot] == key {
+            let removed: u32 = m.vals[slot]
+            m.count -= 1u64
+            // Backward-shift subsequent entries in this probe cluster.
+            let hole: u64 = slot
+            let cur: u64 = (hole + 1u64) & mask
+            while m.stamps[cur] == ep {
+                let ideal: u64 = hash_pos_key(m.keys[cur]) & mask
+                let dist_cur: u64 = (cur + cap - ideal) & mask
+                let dist_hole: u64 = (cur + cap - hole) & mask
+                if dist_cur >= dist_hole {
+                    m.keys[hole] = m.keys[cur]
+                    m.vals[hole] = m.vals[cur]
+                    hole = cur
+                }
+                cur = (cur + 1u64) & mask
+            }
+            m.stamps[hole] = 0u32
+            return removed
+        }
+        slot = (slot + 1u64) & mask
+    }
+    POS_MAP_NONE
+}

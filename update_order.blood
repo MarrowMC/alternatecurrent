@@ -1,0 +1,192 @@
+namespace alternatecurrent
+
+// Deterministic, flow-relative neighbor update orders matching upstream
+// `alternate.current.wire.UpdateOrder` across all 4 modes.
+
+/// Number of neighbors within Manhattan distance 1..=2 visited per wire.
+pub const NEIGHBOR_ORDER_LEN: u64 = 24u64
+/// Total number of `UpdateOrder` variants.
+pub const UPDATE_ORDER_COUNT: u64 = 4u64
+
+/// Flow-relative neighbor update order used by `WireHandler`.
+@derive(Copy, Eq)
+pub enum UpdateOrder {
+    /// Horizontal before vertical; direct (6), diagonal (12), far (6). Default.
+    HorizontalFirstOutward,
+    /// Horizontal before vertical; far (6), diagonal (12), direct (6).
+    HorizontalFirstInward,
+    /// Vertical before horizontal; direct (6), diagonal (12), far (6).
+    VerticalFirstOutward,
+    /// Vertical before horizontal; far (6), diagonal (12), direct (6).
+    VerticalFirstInward,
+}
+
+/// One or two 1-block steps from a source node to one of its 24 Manhattan-2 neighbors.
+/// When `second == DIR_NONE`, the target is the direct neighbor along `first`.
+@derive(Copy, Eq)
+pub struct NeighborStep {
+    /// First step direction (`0..=5`) from the source node.
+    pub first: u8
+    /// Optional second step direction (`0..=5`), or `DIR_NONE` for direct neighbors.
+    pub second: u8
+}
+
+/// Returns all 4 `UpdateOrder` variants in upstream enum declaration order.
+pub fn update_order_all() -> [UpdateOrder; 4] {
+    [
+        .HorizontalFirstOutward,
+        .HorizontalFirstInward,
+        .VerticalFirstOutward,
+        .VerticalFirstInward,
+    ]
+}
+
+/// Returns the canonical lowercase identifier for `order` (matching `UpdateOrder.id()`).
+pub fn update_order_id(order: UpdateOrder) -> str {
+    match order {
+        .HorizontalFirstOutward => "horizontal_first_outward",
+        .HorizontalFirstInward => "horizontal_first_inward",
+        .VerticalFirstOutward => "vertical_first_outward",
+        .VerticalFirstInward => "vertical_first_inward",
+    }
+}
+
+/// Returns the ordinal (`0..=3`) of `order` in upstream declaration order.
+pub fn update_order_to_ordinal(order: UpdateOrder) -> u8 {
+    match order {
+        .HorizontalFirstOutward => 0u8,
+        .HorizontalFirstInward => 1u8,
+        .VerticalFirstOutward => 2u8,
+        .VerticalFirstInward => 3u8,
+    }
+}
+
+/// Converts an ordinal (`0..=3`) to `UpdateOrder`, or `.None` if out of range.
+pub fn update_order_from_ordinal(ord: u8) -> Option<UpdateOrder> {
+    match ord {
+        0u8 => .Some(.HorizontalFirstOutward),
+        1u8 => .Some(.HorizontalFirstInward),
+        2u8 => .Some(.VerticalFirstOutward),
+        3u8 => .Some(.VerticalFirstInward),
+        _ => .None,
+    }
+}
+
+/// ASCII case-insensitive equality helper (matches Java `Locale.ENGLISH` upper/lower).
+pub fn ascii_eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < a.len() {
+        let ca: u8 = a.byte(i)
+        let cb: u8 = b.byte(i)
+        let la: u8 = if ca >= 65u8 && ca <= 90u8 { ca + 32u8 } else { ca }
+        let lb: u8 = if cb >= 65u8 && cb <= 90u8 { cb + 32u8 } else { cb }
+        if la != lb {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Parses an `UpdateOrder` by ASCII case-insensitive ID (matching `UpdateOrder.byId`).
+pub fn update_order_by_id(id: str) -> Option<UpdateOrder> {
+    if ascii_eq_ignore_case(id, "horizontal_first_outward") {
+        .Some(.HorizontalFirstOutward)
+    } else if ascii_eq_ignore_case(id, "horizontal_first_inward") {
+        .Some(.HorizontalFirstInward)
+    } else if ascii_eq_ignore_case(id, "vertical_first_outward") {
+        .Some(.VerticalFirstOutward)
+    } else if ascii_eq_ignore_case(id, "vertical_first_inward") {
+        .Some(.VerticalFirstInward)
+    } else {
+        .None
+    }
+}
+
+/// Returns the 4 cardinal neighbor directions ordered relative to `forward` (`0..=3`):
+/// `{ forward, backward, rightward, leftward }`.
+pub fn cardinal_neighbors(forward: u8) -> [u8; 4] {
+    let f: u8 = forward & 3u8
+    let r: u8 = (f + 1u8) & 3u8
+    let b: u8 = (f + 2u8) & 3u8
+    let l: u8 = (f + 3u8) & 3u8
+    [f, b, r, l]
+}
+
+/// Returns the 6 direct neighbor directions for `order` relative to `forward` (`0..=3`).
+pub fn direct_neighbors(order: UpdateOrder, forward: u8) -> [u8; 6] {
+    let f: u8 = forward & 3u8
+    let r: u8 = (f + 1u8) & 3u8
+    let b: u8 = (f + 2u8) & 3u8
+    let l: u8 = (f + 3u8) & 3u8
+    match order {
+        .HorizontalFirstOutward => [f, b, r, l, DIR_DOWN, DIR_UP],
+        .HorizontalFirstInward => [f, b, r, l, DIR_DOWN, DIR_UP],
+        .VerticalFirstOutward => [DIR_DOWN, DIR_UP, f, b, r, l],
+        .VerticalFirstInward => [DIR_DOWN, DIR_UP, f, b, r, l],
+    }
+}
+
+priv fn s1(first: u8) -> NeighborStep {
+    NeighborStep { first, second: DIR_NONE }
+}
+
+priv fn s2(first: u8, second: u8) -> NeighborStep {
+    NeighborStep { first, second }
+}
+
+/// Returns the exact 24-entry `forEachNeighbor` step table for `order` and `forward` (`0..=3`).
+/// Both the final offset and the intermediate first-step node match upstream `UpdateOrder`.
+pub fn neighbor_steps(order: UpdateOrder, forward: u8) -> [NeighborStep; 24] {
+    let f: u8 = forward & 3u8
+    let r: u8 = (f + 1u8) & 3u8
+    let b: u8 = (f + 2u8) & 3u8
+    let l: u8 = (f + 3u8) & 3u8
+    let d: u8 = DIR_DOWN
+    let u: u8 = DIR_UP
+    match order {
+        .HorizontalFirstOutward => [
+            // direct (6)
+            s1(f), s1(b), s1(r), s1(l), s1(d), s1(u),
+            // diagonal (12)
+            s2(f, r), s2(b, l), s2(f, l), s2(b, r),
+            s2(f, d), s2(b, u), s2(f, u), s2(b, d),
+            s2(r, d), s2(l, u), s2(r, u), s2(l, d),
+            // far (6)
+            s2(f, f), s2(b, b), s2(r, r), s2(l, l), s2(d, d), s2(u, u),
+        ],
+        .HorizontalFirstInward => [
+            // far (6)
+            s2(f, f), s2(b, b), s2(r, r), s2(l, l), s2(d, d), s2(u, u),
+            // diagonal (12)
+            s2(f, r), s2(b, l), s2(f, l), s2(b, r),
+            s2(f, d), s2(b, u), s2(f, u), s2(b, d),
+            s2(r, d), s2(l, u), s2(r, u), s2(l, d),
+            // direct (6)
+            s1(f), s1(b), s1(r), s1(l), s1(d), s1(u),
+        ],
+        .VerticalFirstOutward => [
+            // direct (6)
+            s1(d), s1(u), s1(f), s1(b), s1(r), s1(l),
+            // diagonal (12)
+            s2(d, f), s2(u, b), s2(d, b), s2(u, f),
+            s2(d, r), s2(u, l), s2(d, l), s2(u, r),
+            s2(f, r), s2(b, l), s2(f, l), s2(b, r),
+            // far (6)
+            s2(d, d), s2(u, u), s2(f, f), s2(b, b), s2(r, r), s2(l, l),
+        ],
+        .VerticalFirstInward => [
+            // far (6)
+            s2(d, d), s2(u, u), s2(f, f), s2(b, b), s2(r, r), s2(l, l),
+            // diagonal (12)
+            s2(d, f), s2(u, b), s2(d, b), s2(u, f),
+            s2(d, r), s2(u, l), s2(d, l), s2(u, r),
+            s2(f, r), s2(b, l), s2(f, l), s2(b, r),
+            // direct (6)
+            s1(d), s1(u), s1(f), s1(b), s1(r), s1(l),
+        ],
+    }
+}

@@ -1,0 +1,276 @@
+namespace alternatecurrent
+
+// Clean-room port of `alternate.current.wire.Config` (`Primary` / `Derived`).
+//
+// In upstream, the Overworld owns `Config.Primary` backed by
+// `<world_root>/alternate-current.conf` and every other dimension owns a
+// `Config.Derived` delegating to it. In Marrow's sandbox, `AcConfig` is stored
+// once per world (shared across all dimensions) via `marrow.Save.save_blob`
+// using the exact upstream `key=value` UTF-8 text format:
+//   enabled=true
+//   update-order=horizontal_first_outward
+//
+// Optional global defaults for brand-new worlds (and the `debug` flag matching
+// `AlternateCurrentMod.DEBUG`) are read from `config/alternatecurrent.bcfg`
+// via `marrow.Save.cfg_get`.
+
+/// Upstream mod version ported by this repository.
+pub const UPSTREAM_VERSION: str = "1.9.0"
+/// Upstream mod display name.
+pub const MOD_NAME: str = "Alternate Current"
+/// Default value of `AlternateCurrentMod.DEBUG` (production builds are `false`).
+pub const DEBUG_DEFAULT: bool = false
+/// Per-world `marrow.Save` blob key (`"ACCF0001"` ASCII big-endian).
+pub const SAVE_KEY_CONFIG: u64 = 0x4143_4346_3030_3031u64
+/// Maximum accepted byte length for a persisted `alternate-current.conf` blob.
+pub const SAVE_MAX_BYTES: u64 = 16_384u64
+
+/// Global `.bcfg` key for default `enabled` on newly created worlds.
+pub const CFG_KEY_ENABLED: str = "alternatecurrent.enabled"
+/// Global `.bcfg` key for default `update-order` on newly created worlds.
+pub const CFG_KEY_UPDATE_ORDER: str = "alternatecurrent.update-order"
+/// Global `.bcfg` key toggling debug profiler mode (defaults to `false`).
+pub const CFG_KEY_DEBUG: str = "alternatecurrent.debug"
+
+/// Per-world Alternate Current configuration (shared across all dimensions).
+@derive(Copy, Eq)
+pub struct AcConfig {
+    /// Whether Alternate Current replaces vanilla redstone wire updates (`enabled`).
+    pub enabled: bool
+    /// Active neighbor update order (`update-order`).
+    pub update_order: UpdateOrder
+    /// Whether debug profiling and `resetProfiler` are active (default `false`).
+    pub debug: bool
+    /// Whether `enabled` or `update_order` has unsaved changes.
+    pub modified: bool
+}
+
+/// Summary of parsing an `alternate-current.conf` text payload.
+pub struct ConfigParseReport {
+    /// Resulting configuration after applying all valid lines.
+    pub config: AcConfig
+    /// `true` if the payload was valid UTF-8 and within `SAVE_MAX_BYTES`.
+    pub valid_payload: bool
+    /// Number of unknown keys skipped.
+    pub unknown_keys: u32
+    /// Number of malformed option values skipped.
+    pub bad_values: u32
+    /// Human-readable log messages matching upstream `Config.Primary.load()`.
+    pub notices: Vec<str>
+}
+
+/// Returns the default `AcConfig` (`enabled = true`, `horizontal_first_outward`, `debug = false`, `modified = false`).
+pub fn config_default() -> AcConfig {
+    AcConfig {
+        enabled: true,
+        update_order: .HorizontalFirstOutward,
+        debug: DEBUG_DEFAULT,
+        modified: false,
+    }
+}
+
+/// Sets `enabled` and marks `cfg` modified (matching `Config.Primary.setEnabled`).
+pub fn config_set_enabled(mut cfg: AcConfig, enabled: bool) {
+    cfg.enabled = enabled
+    cfg.modified = true
+}
+
+/// Sets `update_order` and marks `cfg` modified (matching `Config.Primary.setUpdateOrder`).
+pub fn config_set_update_order(mut cfg: AcConfig, order: UpdateOrder) {
+    cfg.update_order = order
+    cfg.modified = true
+}
+
+/// Matches Java `Boolean.parseBoolean`: returns `true` iff `s` equals `"true"` (ASCII case-insensitive).
+pub fn parse_java_bool(s: str) -> bool {
+    ascii_eq_ignore_case(s, "true")
+}
+
+/// Encodes `cfg` in the exact upstream `alternate-current.conf` LF text format.
+pub fn config_encode_text(cfg: AcConfig) -> str {
+    let en: str = if cfg.enabled { "true" } else { "false" }
+    let ord: str = update_order_id(cfg.update_order)
+    "enabled=${en}\nupdate-order=${ord}\n"
+}
+
+/// Encodes `cfg` as UTF-8 bytes in the exact upstream `alternate-current.conf` format.
+pub fn config_encode_bytes(cfg: AcConfig) -> Vec<u8> {
+    let text: str = config_encode_text(cfg)
+    std.bytes.of_str(text)
+}
+
+priv fn strip_trailing_cr(line: str) -> str {
+    let n: u64 = line.len()
+    if n > 0u64 && line.byte(n - 1u64) == 13u8 {
+        line[0u64..(n - 1u64)].clone()
+    } else {
+        line.clone()
+    }
+}
+
+/// Parses upstream `alternate-current.conf` text on top of `base`.
+///
+/// Rules match `Config.Primary.load()`:
+/// - Lines starting with `#` are skipped.
+/// - Lines are split on `=` with Java `String.split("[=]")` semantics (trailing empty
+///   segments discarded; only lines yielding strictly 2 parts are processed).
+/// - `enabled` uses `Boolean.parseBoolean`.
+/// - `update-order` uses ASCII case-insensitive `UpdateOrder.byId`.
+/// - Unknown keys and bad values are logged and skipped without aborting.
+/// - On completion, `modified` is reset to `false`.
+pub fn config_parse_text(base: AcConfig, text: str) -> ConfigParseReport {
+    let cfg: AcConfig = base
+    let unknown: u32 = 0u32
+    let bad: u32 = 0u32
+    let notices: Vec<str> = Vec.new<str>()
+
+    let n: u64 = text.len()
+    let start: u64 = 0u64
+    while start <= n {
+        let end: u64 = start
+        while end < n && text.byte(end) != 10u8 && text.byte(end) != 13u8 {
+            end += 1u64
+        }
+        if end > start {
+            let line: str = strip_trailing_cr(text[start..end].clone())
+            if line.len() > 0u64 && line.byte(0u64) != 35u8 {
+                // Count '=' occurrences and locate the first one, matching Java `split("[=]")`
+                // (which strips trailing empty strings).
+                let eq_pos: u64 = line.len()
+                let eq_count: u64 = 0u64
+                let i: u64 = 0u64
+                while i < line.len() {
+                    if line.byte(i) == 61u8 {
+                        if eq_count == 0u64 {
+                            eq_pos = i
+                        }
+                        eq_count += 1u64
+                    }
+                    i += 1u64
+                }
+                // Trim trailing '=' to mirror Java `String.split(regex, 0)` dropping trailing empties.
+                let eff_end: u64 = line.len()
+                while eff_end > 0u64 && line.byte(eff_end - 1u64) == 61u8 {
+                    eff_end -= 1u64
+                }
+                let eff_eq: u64 = 0u64
+                let k: u64 = 0u64
+                while k < eff_end {
+                    if line.byte(k) == 61u8 {
+                        eff_eq += 1u64
+                    }
+                    k += 1u64
+                }
+                if eff_eq == 1u64 && eq_pos < eff_end {
+                    let key: str = line[0u64..eq_pos].clone()
+                    let val: str = line[(eq_pos + 1u64)..eff_end].clone()
+                    if key == "enabled" {
+                        config_set_enabled(mut cfg, parse_java_bool(val))
+                    } else if key == "update-order" {
+                        match update_order_by_id(val) {
+                            .Some(ord) => config_set_update_order(mut cfg, ord),
+                            .None => {
+                                bad += 1u32
+                                notices.push("skipping bad value '${val}' for option '${key}' in Alternate Current config!")
+                            },
+                        }
+                    } else {
+                        unknown += 1u32
+                        notices.push("skipping unknown option '${key}' in Alternate Current config")
+                    }
+                }
+            }
+        }
+        if end >= n {
+            break
+        }
+        if text.byte(end) == 13u8 && end + 1u64 < n && text.byte(end + 1u64) == 10u8 {
+            start = end + 2u64
+        } else {
+            start = end + 1u64
+        }
+    }
+
+    cfg.modified = false
+    ConfigParseReport {
+        config: cfg,
+        valid_payload: true,
+        unknown_keys: unknown,
+        bad_values: bad,
+        notices: move notices,
+    }
+}
+
+/// Parses raw persisted bytes as UTF-8 `alternate-current.conf` on top of `base`.
+/// Rejects oversized (`> SAVE_MAX_BYTES`), NUL-containing, or invalid UTF-8 blobs,
+/// returning `base` with `modified = true` (matching upstream `IOException` handling).
+pub fn config_parse_bytes(base: AcConfig, raw: [u8]) -> ConfigParseReport {
+    if raw.len() > SAVE_MAX_BYTES {
+        let cfg: AcConfig = base
+        cfg.modified = true
+        let notices: Vec<str> = Vec.new<str>()
+        notices.push("unable to load Alternate Current config: blob exceeds ${SAVE_MAX_BYTES} bytes")
+        return ConfigParseReport {
+            config: cfg,
+            valid_payload: false,
+            unknown_keys: 0u32,
+            bad_values: 0u32,
+            notices: move notices,
+        }
+    }
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if raw[i] == 0u8 {
+            let cfg: AcConfig = base
+            cfg.modified = true
+            let notices: Vec<str> = Vec.new<str>()
+            notices.push("unable to load Alternate Current config: unexpected NUL byte")
+            return ConfigParseReport {
+                config: cfg,
+                valid_payload: false,
+                unknown_keys: 0u32,
+                bad_values: 0u32,
+                notices: move notices,
+            }
+        }
+        i += 1u64
+    }
+    let text_res: Result<str, std.Malformed> = try std.text.from_utf8_slice(raw)
+    match text_res {
+        .Ok(text) => config_parse_text(base, text),
+        .Err(_) => {
+            let cfg: AcConfig = base
+            cfg.modified = true
+            let notices: Vec<str> = Vec.new<str>()
+            notices.push("unable to load Alternate Current config: invalid UTF-8")
+            ConfigParseReport {
+                config: cfg,
+                valid_payload: false,
+                unknown_keys: 0u32,
+                bad_values: 0u32,
+                notices: move notices,
+            }
+        },
+    }
+}
+
+/// Reads global default values from `config/alternatecurrent.bcfg` via `marrow.Save.cfg_get`.
+pub fn config_load_defaults() -> AcConfig needs { marrow.Save } {
+    let cfg: AcConfig = config_default()
+    let en_raw: str = marrow.Save.cfg_get(CFG_KEY_ENABLED, "true")
+    cfg.enabled = parse_java_bool(en_raw.trim())
+    let ord_raw: str = marrow.Save.cfg_get(CFG_KEY_UPDATE_ORDER, "horizontal_first_outward")
+    if update_order_by_id(ord_raw.trim()) is .Some(ord) {
+        cfg.update_order = ord
+    }
+    let dbg_raw: str = marrow.Save.cfg_get(CFG_KEY_DEBUG, "false")
+    cfg.debug = parse_java_bool(dbg_raw.trim())
+    cfg.modified = false
+    cfg
+}
+
+/// Loads only the `debug` flag from `config/alternatecurrent.bcfg`.
+pub fn config_load_debug_flag() -> bool needs { marrow.Save } {
+    let dbg_raw: str = marrow.Save.cfg_get(CFG_KEY_DEBUG, "false")
+    parse_java_bool(dbg_raw.trim())
+}

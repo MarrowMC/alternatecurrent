@@ -1,0 +1,120 @@
+namespace alternatecurrent
+
+// Persistent server state anchored via `marrow.StateLease` behind a single
+// heap-allocated `std.Box<LiveState>` so hook stack frames stay tiny.
+//
+// Each dimension gets its own `WireHandler` (matching `ServerLevelMixin` /
+// `IServerLevel`), while every dimension shares the single world-scoped
+// `AcConfig` (matching `Config.Primary` on Overworld + `Config.Derived` on
+// all other dimensions).
+
+/// One dimension's dedicated `WireHandler` instance.
+pub struct DimHandler {
+    /// Dimension identifier (`0` Overworld, `-1` Nether, `1` End, or custom).
+    pub dim: i32
+    /// Dedicated per-dimension `WireHandler`.
+    pub handler: WireHandler
+}
+
+/// Mutable live server state for `alternatecurrent`.
+pub struct LiveState {
+    /// World-scoped `Primary` configuration shared across all dimensions.
+    pub cfg: AcConfig
+    /// Per-dimension `WireHandler` pool (lazily created, cleared on world load).
+    pub dims: Vec<DimHandler>
+    /// Reusable section profiler (active only when `cfg.debug` is `true`).
+    pub profiler: AcProfiler
+    /// Accumulated profiler session results.
+    pub profiler_results: ProfilerResults
+    /// `true` once `on_init` has completed.
+    pub initialized: bool
+    /// `true` once a world has been loaded in this session.
+    pub world_loaded: bool
+    /// Whether the live Marrow host exposes `EXT_HOOK_ID_REDSTONE_WIRE` (`false` on `0.3.7` `snap-58fc9a0b`).
+    pub wire_hook_wired: bool
+    /// Count of `on_world_load` transitions observed.
+    pub world_load_count: u64
+    /// Count of `on_world_save` transitions observed.
+    pub world_save_count: u64
+    /// Count of config blobs successfully written to `marrow.Save`.
+    pub config_save_count: u64
+    /// Count of `/alternatecurrent` commands executed (excluding denied and `NotOurs`).
+    pub cmd_exec_count: u64
+    /// Count of `/alternatecurrent` commands rejected for insufficient permission.
+    pub cmd_denied_count: u64
+    /// Most recent command reply text (for diagnostics and `SimHost` assertions).
+    pub last_reply: str
+    /// Whether the most recent command succeeded.
+    pub last_reply_ok: bool
+}
+
+/// Thin boxed anchor stored in `marrow.StateLease`.
+pub struct StateAnchor {
+    /// Heap-allocated `LiveState`.
+    pub inner: std.Box<LiveState>
+}
+
+/// Creates a fresh `LiveState` with default configuration.
+pub fn live_state_new() -> LiveState {
+    LiveState {
+        cfg: config_default(),
+        dims: Vec.new<DimHandler>(),
+        profiler: profiler_new(false),
+        profiler_results: profiler_results_new(),
+        initialized: false,
+        world_loaded: false,
+        wire_hook_wired: false,
+        world_load_count: 0u64,
+        world_save_count: 0u64,
+        config_save_count: 0u64,
+        cmd_exec_count: 0u64,
+        cmd_denied_count: 0u64,
+        last_reply: "",
+        last_reply_ok: false,
+    }
+}
+
+/// Clears all per-dimension `WireHandler`s and session profiler state on world change or shutdown.
+pub fn reset_world_handlers(mut st: LiveState) {
+    let i: u64 = 0u64
+    while i < st.dims.len() {
+        wire_handler_abort(mut st.dims[i].handler)
+        i += 1u64
+    }
+    st.dims.clear()
+    profiler_results_clear(mut st.profiler_results)
+    st.profiler = profiler_new(st.cfg.debug)
+}
+
+/// Returns the index in `st.dims` of the `WireHandler` for `dim`, creating it if absent.
+pub fn ensure_dim_handler(mut st: LiveState, dim: i32) -> u64 {
+    let i: u64 = 0u64
+    while i < st.dims.len() {
+        if st.dims[i].dim == dim {
+            return i
+        }
+        i += 1u64
+    }
+    let idx: u64 = st.dims.len()
+    st.dims.push(DimHandler { dim, handler: wire_handler_new() })
+    idx
+}
+
+/// Returns the effective `AcConfig` for `dim` (all dimensions delegate to the single `Primary` config).
+pub fn config_for_dim(st: LiveState, _dim: i32) -> AcConfig {
+    st.cfg
+}
+
+/// Claims (or lazily initializes) the mod's persistent `StateAnchor` lease.
+pub fn claim_state() -> Option<marrow.StateLease<StateAnchor>> needs { marrow.Core } {
+    match marrow.state_try_claim<StateAnchor>() {
+        .Ready { lease } => .Some(move lease),
+        .Busy => .None,
+        .Missing => {
+            let anchor: StateAnchor = StateAnchor {
+                inner: std.Box.new<LiveState>(live_state_new()),
+            }
+            marrow.state_init<StateAnchor>(move anchor)
+        },
+    }
+}

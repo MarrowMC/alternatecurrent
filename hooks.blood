@@ -1,0 +1,224 @@
+namespace alternatecurrent
+
+// Marrow SDK lifecycle, config persistence, and `/alternatecurrent` command hooks
+// (`side: .Server`, least-privilege caps: `.WorldRead`, `.WorldWrite`, `.Save`).
+//
+// Note on live redstone wire interception: Marrow `0.3.7` (`snap-58fc9a0b`) does
+// not yet expose a vanilla `RedstoneWireBlock` / `ExperimentalRedstoneUtils`
+// hook or batched wire-update primitive (`EXT_HOOK_ID_REDSTONE_WIRE`). Rather
+// than faking or polling redstone updates, `wire_hook_wired` remains `false`
+// until that core primitive lands; see `PARITY.md`.
+
+priv fn load_config_blob() -> (bool, Option<Vec<u8>>) needs { marrow.Save } {
+    let empty: [u8; 0] = []
+    let total: i64 = marrow.Save.load_blob(SAVE_KEY_CONFIG, mut empty)
+    if total < 0i64 {
+        return (false, .None)
+    }
+    let sz: u64 = total.to_u64()
+    if sz > SAVE_MAX_BYTES {
+        return (true, .None)
+    }
+    if sz == 0u64 {
+        return (true, .Some(Vec.new<u8>()))
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(sz, 0u8)
+    let got: i64 = marrow.Save.load_blob(SAVE_KEY_CONFIG, mut buf.view_of_mut())
+    if got != total {
+        return (true, .None)
+    }
+    (true, .Some(move buf))
+}
+
+priv fn save_config_if_modified(mut st: LiveState, silent: bool) needs { marrow.Core, marrow.Save } {
+    if !st.cfg.modified {
+        return
+    }
+    if !silent {
+        marrow.Core.log(.Info, "[alternatecurrent] saving Alternate Current config")
+    }
+    let raw: Vec<u8> = config_encode_bytes(st.cfg)
+    if marrow.Save.save_blob(SAVE_KEY_CONFIG, raw.view_of()) {
+        st.config_save_count += 1u64
+        st.cfg.modified = false
+    } else {
+        marrow.Core.log(.Warn, "[alternatecurrent] unable to save Alternate Current config!")
+        // Keep `modified = true` so the next `on_world_save` retries once a world dir is active.
+    }
+}
+
+priv fn send_reply(sender_id: u32, is_error: bool, msg: str) needs { marrow.Core, marrow.WorldWrite } {
+    if is_error {
+        let json: str = format_error_json(msg)
+        let _ok: bool = marrow.WorldWrite.send_player_message(
+            sender_id,
+            marrow.MSG_KIND_SYSTEM | marrow.MSG_FLAG_JSON,
+            json,
+        )
+    } else {
+        let _ok: bool = marrow.WorldWrite.send_player_message(
+            sender_id,
+            marrow.MSG_KIND_SYSTEM,
+            msg,
+        )
+    }
+    marrow.Core.log(.Info, "[alternatecurrent] ${msg}")
+}
+
+/// Initializes Alternate Current server state and loads global `.bcfg` defaults.
+pub fn on_init() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    sl[0u64].cfg = config_load_defaults()
+    reset_world_handlers(mut sl[0u64])
+    sl[0u64].initialized = true
+    sl[0u64].wire_hook_wired = false
+    if sl[0u64].cfg.debug {
+        marrow.Core.log(.Warn, "[alternatecurrent] You are running a DEBUG version of ${MOD_NAME}!")
+    }
+    marrow.Core.log(
+        .Info,
+        "[alternatecurrent] Initialized (unofficial port of ${MOD_NAME} ${UPSTREAM_VERSION}; live RedstoneWireBlock hook pending Marrow core)",
+    )
+}
+
+/// Flushes pending state, resets per-dimension handlers, and drops the persistent state box.
+pub fn on_shutdown() needs { marrow.Core } {
+    if marrow.state_try_claim<StateAnchor>() is .Ready { lease } {
+        let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+        reset_world_handlers(mut sl[0u64])
+        sl[0u64].world_loaded = false
+        marrow.state_release<StateAnchor>(move lease)
+    }
+    marrow.state_drop<StateAnchor>()
+}
+
+/// Resets per-dimension `WireHandler`s and loads the per-world `alternate-current.conf` blob.
+pub fn on_world_load() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+
+    let defaults: AcConfig = config_load_defaults()
+    let (present, data_opt): (bool, Option<Vec<u8>>) = load_config_blob()
+    if present {
+        match data_opt {
+            .Some(raw) => {
+                let rep: ConfigParseReport = config_parse_bytes(defaults, raw.view_of())
+                let i: u64 = 0u64
+                while i < rep.notices.len() {
+                    let lvl: marrow.LogLevel = if rep.valid_payload { .Info } else { .Warn }
+                    marrow.Core.log(lvl, "[alternatecurrent] ${rep.notices[i]}")
+                    i += 1u64
+                }
+                sl[0u64].cfg = rep.config
+            },
+            .None => {
+                let cfg: AcConfig = defaults
+                cfg.modified = true
+                sl[0u64].cfg = cfg
+                marrow.Core.log(.Warn, "[alternatecurrent] unable to load Alternate Current config (oversized or truncated blob); using defaults")
+            },
+        }
+    } else {
+        // Matches upstream `Config.Primary.load()` when `alternate-current.conf` does not exist yet.
+        let cfg: AcConfig = defaults
+        cfg.modified = true
+        sl[0u64].cfg = cfg
+    }
+
+    reset_world_handlers(mut sl[0u64])
+    // Ensure the Overworld handler exists eagerly, matching `ServerLevel.<init>`.
+    let _ow: u64 = ensure_dim_handler(mut sl[0u64], 0i32)
+    sl[0u64].initialized = true
+    sl[0u64].world_loaded = true
+    sl[0u64].world_load_count += 1u64
+    let en_str: str = if sl[0u64].cfg.enabled { "true" } else { "false" }
+    let ord_str: str = update_order_id(sl[0u64].cfg.update_order)
+    marrow.Core.log(.Info, "[alternatecurrent] World config loaded: enabled=${en_str}, update-order=${ord_str}")
+}
+
+/// Persists the per-world `alternate-current.conf` blob when `modified` is `true`
+/// (matching upstream `MinecraftServerMixin` on `saveAllChunks`).
+pub fn on_world_save() needs { marrow.Core, marrow.Save } {
+    let .Ready { lease } = marrow.state_try_claim<StateAnchor>() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    sl[0u64].world_save_count += 1u64
+    save_config_if_modified(mut sl[0u64], false)
+}
+
+/// Reloads the global `.bcfg` `debug` flag (and defaults if no world is loaded yet).
+pub fn on_config_reload() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    if sl[0u64].world_loaded {
+        let dbg: bool = config_load_debug_flag()
+        if dbg != sl[0u64].cfg.debug {
+            sl[0u64].cfg.debug = dbg
+            sl[0u64].profiler = profiler_new(dbg)
+            if dbg {
+                marrow.Core.log(.Warn, "[alternatecurrent] You are running a DEBUG version of ${MOD_NAME}!")
+            }
+        }
+    } else {
+        sl[0u64].cfg = config_load_defaults()
+        sl[0u64].profiler = profiler_new(sl[0u64].cfg.debug)
+    }
+}
+
+/// Handles `/alternatecurrent` server commands routed by Brigadier (`MCMD` v1, `perm_level: 1`).
+pub fn on_command_exec() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
+    let ce: marrow.CommandEvent = marrow.current_command_event()
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+
+    let cmd: AcCommand = parse_ac_command(ce.text, sl[0u64].cfg.debug)
+    if cmd is .NotOurs {
+        return
+    }
+
+    let out: CommandOutcome = exec_ac_command(mut sl[0u64].cfg, move cmd, ce.perm_level)
+    if !out.handled {
+        return
+    }
+
+    if out.denied {
+        // Consume on the raw HOOK_COMMAND_EXEC path as defense-in-depth; Brigadier already
+        // blocks perm_level 0 before invoking `executeServer`.
+        marrow.Core.cancel_event()
+        sl[0u64].cmd_denied_count += 1u64
+        sl[0u64].last_reply = out.message.clone()
+        sl[0u64].last_reply_ok = false
+        send_reply(ce.sender_id, true, out.message)
+        return
+    }
+
+    sl[0u64].cmd_exec_count += 1u64
+    sl[0u64].last_reply = out.message.clone()
+    sl[0u64].last_reply_ok = out.ok
+
+    if out.ok {
+        // `Mc264Brigadier.executeServer` maps `cancel_event()` -> return code 1 (SINGLE_SUCCESS).
+        marrow.Core.cancel_event()
+    }
+
+    if out.config_changed {
+        save_config_if_modified(mut sl[0u64], false)
+    }
+
+    send_reply(ce.sender_id, out.is_error, out.message)
+
+    if out.reset_profiler {
+        let lines: Vec<str> = profiler_results_format_lines(sl[0u64].profiler_results)
+        let i: u64 = 0u64
+        while i < lines.len() {
+            marrow.Core.log(.Info, "[alternatecurrent] ${lines[i]}")
+            i += 1u64
+        }
+        profiler_results_clear(mut sl[0u64].profiler_results)
+    }
+}

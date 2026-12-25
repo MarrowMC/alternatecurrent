@@ -1,0 +1,319 @@
+namespace alternatecurrent
+
+// Clean-room port of `alternate.current.command.AlternateCurrentCommand`.
+//
+// Command tree (requires `CommandPermissionLevels.LEVEL_MODERATORS` = level 1):
+// - `/alternatecurrent`
+// - `/alternatecurrent on`
+// - `/alternatecurrent off`
+// - `/alternatecurrent updateOrder`
+// - `/alternatecurrent updateOrder <updateOrder>` (word, case-insensitive)
+// - `/alternatecurrent resetProfiler` (only when `debug == true`)
+
+/// Minimum vanilla permission level required (`1` = `LEVEL_MODERATORS` / `COMMANDS_MODERATOR`).
+pub const CMD_REQUIRED_PERM: u8 = 1u8
+/// Maximum valid vanilla permission level (`4` = `LEVEL_OWNERS` / `COMMANDS_OWNER`).
+pub const CMD_MAX_PERM: u8 = 4u8
+/// Root command literal.
+pub const CMD_ROOT: str = "alternatecurrent"
+
+/// Parsed `/alternatecurrent` command invocation.
+@derive(Eq)
+pub enum AcCommand {
+    /// Input does not target `/alternatecurrent`.
+    NotOurs,
+    /// `/alternatecurrent`: query `enabled`.
+    QueryEnabled,
+    /// `/alternatecurrent on|off`: set `enabled`.
+    SetEnabled {
+        /// Requested enabled state.
+        pub enabled: bool
+    },
+    /// `/alternatecurrent updateOrder`: query `update_order`.
+    QueryUpdateOrder,
+    /// `/alternatecurrent updateOrder <order>`: set `update_order`.
+    SetUpdateOrder {
+        /// Requested `UpdateOrder`.
+        pub order: UpdateOrder
+    },
+    /// `/alternatecurrent updateOrder <bad>`: unrecognized update order token.
+    InvalidUpdateOrder {
+        /// Raw unrecognized token supplied by the caller.
+        pub value: str
+    },
+    /// `/alternatecurrent resetProfiler` (accepted only when `debug == true`).
+    ResetProfiler,
+    /// Unrecognized subcommand or extra trailing arguments.
+    InvalidUsage,
+}
+
+/// Outcome of executing a parsed `AcCommand` against `AcConfig`.
+pub struct CommandOutcome {
+    /// `true` if the command belonged to `/alternatecurrent`.
+    pub handled: bool
+    /// `true` on `Command.SINGLE_SUCCESS` (`1`), `false` on failure (`0`).
+    pub ok: bool
+    /// `true` if the command was denied by the permission gate.
+    pub denied: bool
+    /// `true` when `message` should be styled as an error (red).
+    pub is_error: bool
+    /// Matches upstream `CommandSourceStack.sendSuccess(..., allowLogging)`.
+    pub broadcast_to_ops: bool
+    /// `true` when the caller should log and clear `ProfilerResults`.
+    pub reset_profiler: bool
+    /// `true` when `AcConfig` was mutated.
+    pub config_changed: bool
+    /// Literal reply text (empty only when `!handled`).
+    pub message: str
+}
+
+/// Returns `true` when `perm_level` is allowed to invoke `/alternatecurrent`.
+/// Fails closed for `perm_level == 0` and for out-of-range values `> 4`.
+pub fn command_perm_allowed(perm_level: u8) -> bool {
+    perm_level >= CMD_REQUIRED_PERM && perm_level <= CMD_MAX_PERM
+}
+
+/// Returns `true` when `s` is a valid Brigadier `StringArgument.word()` token
+/// (`[0-9A-Za-z_+.-]+`).
+pub fn is_brigadier_word(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        let ok: bool = (c >= 48u8 && c <= 57u8)
+            || (c >= 65u8 && c <= 90u8)
+            || (c >= 97u8 && c <= 122u8)
+            || c == 95u8
+            || c == 45u8
+            || c == 46u8
+            || c == 43u8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn split_ascii_spaces(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        while i < n && (s.byte(i) == 32u8 || s.byte(i) == 9u8) {
+            i += 1u64
+        }
+        if i >= n {
+            break
+        }
+        let start: u64 = i
+        while i < n && s.byte(i) != 32u8 && s.byte(i) != 9u8 {
+            i += 1u64
+        }
+        out.push(s[start..i].clone())
+    }
+    out
+}
+
+/// Parses a raw command string (with or without a leading `/`) into an `AcCommand`.
+pub fn parse_ac_command(raw: str, debug: bool) -> AcCommand {
+    let trimmed: str = raw.trim()
+    if trimmed.is_empty() {
+        return .NotOurs
+    }
+    let body: str = if trimmed.byte(0u64) == 47u8 {
+        trimmed[1u64..trimmed.len()].clone()
+    } else {
+        trimmed
+    }
+    let parts: Vec<str> = split_ascii_spaces(body)
+    if parts.is_empty() || parts[0u64] != CMD_ROOT {
+        return .NotOurs
+    }
+    if parts.len() == 1u64 {
+        return .QueryEnabled
+    }
+    if parts[1u64] == "on" {
+        return if parts.len() == 2u64 { .SetEnabled { enabled: true } } else { .InvalidUsage }
+    }
+    if parts[1u64] == "off" {
+        return if parts.len() == 2u64 { .SetEnabled { enabled: false } } else { .InvalidUsage }
+    }
+    if parts[1u64] == "updateOrder" {
+        if parts.len() == 2u64 {
+            return .QueryUpdateOrder
+        }
+        if parts.len() == 3u64 {
+            let arg: str = parts[2u64].clone()
+            if !is_brigadier_word(arg) {
+                return .InvalidUpdateOrder { value: move arg }
+            }
+            return match update_order_by_id(arg) {
+                .Some(order) => .SetUpdateOrder { order },
+                .None => .InvalidUpdateOrder { value: move arg },
+            }
+        }
+        return .InvalidUsage
+    }
+    if debug && parts[1u64] == "resetProfiler" {
+        return if parts.len() == 2u64 { .ResetProfiler } else { .InvalidUsage }
+    }
+    .InvalidUsage
+}
+
+/// Executes a parsed `AcCommand` against `cfg` after checking `perm_level`.
+pub fn exec_ac_command(mut cfg: AcConfig, move cmd: AcCommand, perm_level: u8) -> CommandOutcome {
+    if cmd is .NotOurs {
+        return CommandOutcome {
+            handled: false,
+            ok: false,
+            denied: false,
+            is_error: false,
+            broadcast_to_ops: false,
+            reset_profiler: false,
+            config_changed: false,
+            message: "",
+        }
+    }
+    if !command_perm_allowed(perm_level) {
+        return CommandOutcome {
+            handled: true,
+            ok: false,
+            denied: true,
+            is_error: true,
+            broadcast_to_ops: false,
+            reset_profiler: false,
+            config_changed: false,
+            message: "Unknown or incomplete command, or insufficient permission for /alternatecurrent (requires level 1)",
+        }
+    }
+    match cmd {
+        .NotOurs => CommandOutcome {
+            handled: false,
+            ok: false,
+            denied: false,
+            is_error: false,
+            broadcast_to_ops: false,
+            reset_profiler: false,
+            config_changed: false,
+            message: "",
+        },
+        .QueryEnabled => {
+            let state: str = if cfg.enabled { "enabled" } else { "disabled" }
+            CommandOutcome {
+                handled: true,
+                ok: true,
+                denied: false,
+                is_error: false,
+                broadcast_to_ops: false,
+                reset_profiler: false,
+                config_changed: false,
+                message: "Alternate Current is currently ${state}",
+            }
+        },
+        .SetEnabled { enabled } => {
+            config_set_enabled(mut cfg, enabled)
+            let state: str = if cfg.enabled { "enabled" } else { "disabled" }
+            CommandOutcome {
+                handled: true,
+                ok: true,
+                denied: false,
+                is_error: false,
+                broadcast_to_ops: true,
+                reset_profiler: false,
+                config_changed: true,
+                message: "Alternate Current has been ${state}!",
+            }
+        },
+        .QueryUpdateOrder => {
+            let value: str = update_order_id(cfg.update_order)
+            CommandOutcome {
+                handled: true,
+                ok: true,
+                denied: false,
+                is_error: false,
+                broadcast_to_ops: false,
+                reset_profiler: false,
+                config_changed: false,
+                message: "Update order is currently ${value}",
+            }
+        },
+        .SetUpdateOrder { order } => {
+            config_set_update_order(mut cfg, order)
+            let value: str = update_order_id(cfg.update_order)
+            CommandOutcome {
+                handled: true,
+                ok: true,
+                denied: false,
+                is_error: false,
+                broadcast_to_ops: true,
+                reset_profiler: false,
+                config_changed: true,
+                message: "update order has been set to ${value}!",
+            }
+        },
+        .InvalidUpdateOrder { value } => CommandOutcome {
+            handled: true,
+            ok: false,
+            denied: false,
+            is_error: true,
+            broadcast_to_ops: false,
+            reset_profiler: false,
+            config_changed: false,
+            message: "no such update order: ${value}",
+        },
+        .ResetProfiler => CommandOutcome {
+            handled: true,
+            ok: true,
+            denied: false,
+            is_error: false,
+            broadcast_to_ops: true,
+            reset_profiler: true,
+            config_changed: false,
+            message: "profiler results have been cleared!",
+        },
+        .InvalidUsage => CommandOutcome {
+            handled: true,
+            ok: false,
+            denied: false,
+            is_error: true,
+            broadcast_to_ops: false,
+            reset_profiler: false,
+            config_changed: false,
+            message: "Usage: /alternatecurrent [on|off|updateOrder [updateOrder]]",
+        },
+    }
+}
+
+/// Formats `msg` as a safely JSON-escaped red Minecraft text component
+/// (`{"text":"...","color":"red"}`) for `MSG_KIND_SYSTEM | MSG_FLAG_JSON`.
+pub fn format_error_json(msg: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(msg.len() + 32u64)
+    b.push_str("{\"text\":\"")
+    let i: u64 = 0u64
+    while i < msg.len() {
+        let c: u8 = msg.byte(i)
+        if c == 34u8 {
+            b.push_str("\\\"")
+        } else if c == 92u8 {
+            b.push_str("\\\\")
+        } else if c == 10u8 {
+            b.push_str("\\n")
+        } else if c == 13u8 {
+            b.push_str("\\r")
+        } else if c == 9u8 {
+            b.push_str("\\t")
+        } else if c < 32u8 {
+            let one: [u8; 1] = [c]
+            b.push_str("\\u00")
+            b.push_str(prim.encode_hex_bytes(one))
+        } else {
+            b.push_byte(c)
+        }
+        i += 1u64
+    }
+    b.push_str("\",\"color\":\"red\"}")
+    try { b.to_str()? } catch { std.Malformed { .. } => "{\"text\":\"command error\",\"color\":\"red\"}" }
+}
